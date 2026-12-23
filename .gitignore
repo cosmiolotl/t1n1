@@ -1,0 +1,16 @@
+.env
+packages/engine/build/
+dist/
+
+node_modules/
+
+__pycache__/
+*.pyc
+
+# wip cli for tournaments
+tournament/
+
+# finetune and checkpointing
+train/
+
+packages/lichess/config.yaml

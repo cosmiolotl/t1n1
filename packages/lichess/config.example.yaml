@@ -1,0 +1,38 @@
+# T1N1 Lichess bot configuration. 
+
+lichess:
+  token: lip_your_token_here # personal API token with the bot:play scope
+  account: T1N1 # the BOT account the token must belong to
+  url: https://lichess.org
+
+engine:
+  path: ../engine/build/t1n1 # relative to this file
+  args: []
+
+challenges:
+  concurrency: 1 # max simultaneous games (1-32)
+  variants: [standard, fromPosition]
+  speeds: [bullet, blitz, rapid, classical] # also: ultraBullet, correspondence
+  rated: true # accept rated challenges
+  casual: true # accept casual challenges
+  bots: true # accept challenges from BOT accounts
+  humans: true # accept challenges from humans
+  minInitialSec: 30 # minimum of initial + 40 * increment
+  maxInitialSec: 3600
+  maxIncrementSec: 60
+  allowUsers: [] # empty = anyone not blocked
+  blockUsers: []
+
+time:
+  overheadMs: 300 # network latency subtracted from our clock
+  firstMoveMaxMs: 3000 # think cap for our first move (Lichess aborts slow starts)
+  maxMoveMs: 20000 # cap on t1n1's per-move hard limit
+  correspondenceMoveMs: 5000 # fixed think time for correspondence games
+  fixedMoveMs: null # set to use a fixed think time for every move
+
+chat:
+  greeting: glhf! # null to stay quiet
+  goodbye: gg!
+  info: true # reply to !info with a description of T1N1
+
+declineDraws: false

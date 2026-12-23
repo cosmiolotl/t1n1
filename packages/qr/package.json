@@ -1,0 +1,23 @@
+{
+  "name": "@t1n1/qr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Binary QR code export and decode for T1N1",
+  "type": "module",
+  "bin": {
+    "t1n1-qr": "./src/qr.mjs"
+  },
+  "scripts": {
+    "export": "node src/qr.mjs export",
+    "decode": "node src/qr.mjs decode"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "qrcode": "^1.5.4"
+  }
+}

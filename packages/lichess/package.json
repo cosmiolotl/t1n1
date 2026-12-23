@@ -1,0 +1,27 @@
+{
+  "name": "@t1n1/lichess",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lichess Bot API adapter for the T1N1 chess engine",
+  "type": "module",
+  "main": "./src/bot.mjs",
+  "exports": {
+    ".": "./src/bot.mjs",
+    "./config": "./src/config.mjs"
+  },
+  "bin": {
+    "t1n1-lichess": "./src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "check": "node src/cli.mjs --check",
+    "test": "node --test test/test_lichess.mjs"
+  },
+  "engines": {
+    "node": ">=20.3"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}
