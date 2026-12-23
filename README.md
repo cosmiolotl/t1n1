@@ -6,6 +6,8 @@ A chess engine that fits inside a single V40 QR code! Built and tested with GCC 
 
 You can play against T1N1 on lichess [here](https://lichess.org/?user=T1N1#friend).
 
+T1N1's approximate rating benchmarked against Stockfish 19 is 2344 (+- 39, 95% CI). on a single AMD EPYC 9R14 thread.
+
 ## Quick Start
 
 ```bash

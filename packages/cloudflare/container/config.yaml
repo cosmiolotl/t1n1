@@ -1,0 +1,36 @@
+lichess:
+  token: set-by-LICHESS_TOKEN
+  account: T1N1 
+  url: https://lichess.org
+
+engine:
+  path: ../../engine/build/t1n1 
+  args: []
+
+challenges:
+  concurrency: 1
+  variants: [standard, fromPosition]
+  speeds: [bullet, blitz, rapid, classical]
+  rated: true
+  casual: true
+  bots: true
+  humans: true
+  minInitialSec: 30
+  maxInitialSec: 3600
+  maxIncrementSec: 60
+  allowUsers: []
+  blockUsers: []
+
+time:
+  overheadMs: 300
+  firstMoveMaxMs: 3000
+  maxMoveMs: 20000
+  correspondenceMoveMs: 5000
+  fixedMoveMs: null
+
+chat:
+  greeting: glhf!
+  goodbye: gg!
+  info: true
+
+declineDraws: false

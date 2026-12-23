@@ -1,0 +1,6 @@
+*
+!packages/lichess/package.json
+!packages/lichess/package-lock.json
+!packages/lichess/src
+!packages/engine/build/t1n1
+!packages/cloudflare/container

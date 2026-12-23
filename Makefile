@@ -2,11 +2,12 @@ ENGINE_DIR     := packages/engine
 QR_DIR         := packages/qr
 TOURNAMENT_DIR := packages/tournament
 LICHESS_DIR    := packages/lichess
+CLOUDFLARE_DIR := packages/cloudflare
 TRAIN_DIR      := packages/train
 ENGINE_BIN     := $(ENGINE_DIR)/build/t1n1
 QR_OUT_DIR     := dist/qr
 
-.PHONY: all build size qr decode-qr tournament lichess lichess-check tune-build train-build test verify-e2e clean
+.PHONY: all build size qr decode-qr tournament lichess lichess-check cloudflare-deploy tune-build train-build test verify-e2e clean
 
 all: build qr
 
@@ -30,6 +31,12 @@ lichess: build
 
 lichess-check: build
 	node $(LICHESS_DIR)/src/cli.mjs --check
+
+# Builds the container image with Docker and deploys the Worker (needs `wrangler login`).
+# Depends on qr so /qr always encodes the engine the container ships.
+cloudflare-deploy: qr
+	npm --prefix $(CLOUDFLARE_DIR) ci --no-audit --no-fund
+	npm --prefix $(CLOUDFLARE_DIR) run deploy
 
 tune-build:
 	$(MAKE) -C $(ENGINE_DIR) tune

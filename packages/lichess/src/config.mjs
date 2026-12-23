@@ -56,8 +56,14 @@ function check(schema, value, at) {
   }
 }
 
-export function parseConfig(text, baseDir) {
+// Secrets can come from the environment instead of the file (e.g. in a container).
+const ENV_OVERRIDES = { LICHESS_TOKEN: 'token', LICHESS_ACCOUNT: 'account', LICHESS_URL: 'url' };
+
+export function parseConfig(text, baseDir, env = {}) {
   const config = YAML.parse(text);
+  for (const [name, key] of Object.entries(ENV_OVERRIDES)) {
+    if (env[name] && config?.lichess && typeof config.lichess === 'object') config.lichess[key] = env[name];
+  }
   check(SCHEMA, config, '');
   config.engine.path = path.resolve(baseDir, config.engine.path);
   config.lichess.url = config.lichess.url.replace(/\/+$/, '');
@@ -67,7 +73,7 @@ export function parseConfig(text, baseDir) {
   return config;
 }
 
-export function loadConfig(file = CONFIG_PATH) {
+export function loadConfig(file = process.env.T1N1_CONFIG || CONFIG_PATH, env = process.env) {
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -76,7 +82,7 @@ export function loadConfig(file = CONFIG_PATH) {
     throw new Error(`${file} not found (copy config.example.yaml!)`);
   }
   try {
-    return parseConfig(text, path.dirname(file));
+    return parseConfig(text, path.dirname(file), env);
   } catch (err) {
     throw new Error(`${file}: ${err.message}`);
   }

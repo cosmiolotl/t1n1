@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "t1n1-lichess",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-23",
+  "observability": { "enabled": true },
+  "rules": [
+    { "type": "Data", "globs": ["**/*.png"] },
+    { "type": "Text", "globs": ["**/*.svg"] }
+  ],
+
+  "containers": [
+    {
+      "name": "t1n1-lichess-bot",
+      "class_name": "T1N1Bot",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": { "dockerfile": "./Dockerfile", "build_context": "../.." }
+      },
+      "observability": { "logs": { "enabled": true } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "BOT", "class_name": "T1N1Bot" }]
+  },
+  "exports": {
+    "T1N1Bot": { "type": "durable-object", "storage": "sqlite", "container": "t1n1-lichess-bot" }
+  },
+
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "vars": {
+    "INSTANCE": "{\"vcpu\": 1, \"memoryMib\": 1024, \"diskMb\": 2000}"
+  }
+}

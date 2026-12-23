@@ -134,7 +134,7 @@ class Game {
       goodbye: chat.goodbye,
       info:
         chat.info &&
-        `T1N1 is a freestanding x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`,
+        `T1N1 is a x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`,
     }[kind];
     if (!text || this.said.has(kind)) return;
     this.said.add(kind);
@@ -282,8 +282,10 @@ export class LichessBot extends EventEmitter {
     });
     try {
       await Promise.race([connected, running]);
-      const { challenge } = await this.client.challenge(user, { rated, clockLimit, clockIncrement, color });
-      const { id } = challenge;
+      // Lichess returns the challenge object itself; older responses wrapped it as { challenge }.
+      const res = await this.client.challenge(user, { rated, clockLimit, clockIncrement, color });
+      const id = res.challenge?.id ?? res.id;
+      if (!id) throw new Error(`unexpected challenge response: ${JSON.stringify(res).slice(0, 200)}`);
       const { url } = this.config.lichess;
       this.log('INFO', `challenged ${user} (${url}/${id}); waiting for acceptance`);
       const finished = new Promise((resolve, reject) => {

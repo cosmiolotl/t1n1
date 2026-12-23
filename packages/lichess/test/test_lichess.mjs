@@ -134,7 +134,7 @@ async function createMockLichess({
     if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/challenge\/([^/]+)$/))) {
       const targetUser = m[1];
       const id = 'outg1234';
-      sendJson(res, 200, { challenge: { id, destUser: { id: targetUser.toLowerCase(), name: targetUser } } });
+      sendJson(res, 200, { id, destUser: { id: targetUser.toLowerCase(), name: targetUser } }); // real Lichess shape: unwrapped
       setTimeout(() => {
         pushEvent({ type: 'gameStart', game: { gameId: id } });
         pushGameEvent(id, {
@@ -241,6 +241,16 @@ describe('config.yaml', () => {
     assert.throws(() => parseConfig(example.replace('greeting: glhf!', 'greeting: 5'), PKG), /greeting must be null or/);
     assert.throws(() => parseConfig('', PKG), /config must be a mapping/);
     assert.throws(() => loadConfig(path.join(PKG, 'nope.yaml')), /not found/);
+  });
+
+  test('LICHESS_* environment variables override the lichess section', () => {
+    const cfg = parseConfig(example.replace(/^ {2}token:.*$/m, '  token: from-env'), PKG, {
+      LICHESS_TOKEN: 'lip_env',
+      LICHESS_ACCOUNT: 'Other',
+    });
+    assert.equal(cfg.lichess.token, 'lip_env');
+    assert.equal(cfg.lichess.account, 'Other');
+    assert.equal(parseConfig(example, PKG, {}).lichess.token, 'lip_your_token_here');
   });
 
   test('lowercases user lists and trims the URL', () => {

@@ -1,0 +1,16 @@
+{
+  "name": "@t1n1/cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs the T1N1 Lichess bot in a Cloudflare Container",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "logs": "wrangler tail",
+    "types": "wrangler types"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
