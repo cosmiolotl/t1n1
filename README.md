@@ -1,8 +1,8 @@
-<img src="t1n1.svg" width="64" height="64" alt="">
+<img src="t1n1.svg" width="256" height="256" alt="">
 
 # t1n1
 
-A chess engine that fits inside a single QR V40-L QR code! Built and tested with GCC 16.2.1 on Linux x86-64.
+A chess engine that fits inside a single V40 QR code! Built and tested with GCC 16.2.1 on Linux x86-64.
 
 You can play against T1N1 on lichess [here](https://lichess.org/?user=T1N1#friend).
 
