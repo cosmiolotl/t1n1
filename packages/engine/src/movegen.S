@@ -1283,6 +1283,8 @@ search:
 .Ls_prune:
     cmp     dword ptr [rsp + 0x18], 0
     jne     .Ls_init_best
+    cmp     byte ptr [rsp + 0x11], 0x70 /* alpha >= 0x7000: mate score */
+    jge     6f
     imul    eax, r14d, P_RAZ_MARGIN /* razoring: captures only */
     add     eax, ebp
     cmp     eax, [rsp + 0x10]

@@ -9,7 +9,7 @@ LIMIT   ?= 2953
 SRCS    := src/sys.c src/chess.c src/engine.c src/uci.c src/movegen.S
 HDRS    := src/sys.h src/chess.h src/engine.h src/eval.h src/params.h $(PARAMS)
 
-# Hot globals at a fixed address compress better (see src/engine.h).
+# Hot globals at a fixed address compress better.
 GLOBALS ?= 0x410000
 
 ifneq ($(abspath $(PARAMS)),$(abspath src/params.h))
@@ -27,6 +27,7 @@ CFLAGS  := -std=c11 -Wall -Wextra -Os -flto \
            -malign-data=abi -fno-ipa-icf -fno-ipa-sra -fno-schedule-insns2 \
            -fno-jump-tables -fno-if-conversion -fno-tree-tail-merge \
            -DT1N1_GLOBALS=$(GLOBALS) $(PARAMS_FLAG)
+		   
 # Chosen by measuring the compressed ELF; keep them out of the tuner.
 SIZE_FLAGS := -fira-algorithm=priority -fno-tree-sra -fno-code-hoisting \
               -fno-ipa-ra -fno-ipa-cp -fno-expensive-optimizations \

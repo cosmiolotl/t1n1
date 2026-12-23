@@ -543,6 +543,7 @@ class TestSearch(unittest.TestCase):
 
     def test_mate_in_two(self):
         for fen in ("kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1",
+                    "8/1r5p/8/3N1kPP/5P2/4PK2/P1R5/8 w - - 0 1",
                     "6k1/pp4p1/2p5/2bp4/8/P5Pb/1P3rrP/2BRRN1K b - - 0 1",
                     "r2qkb1r/pp2nppp/3p4/2pNN1B1/2BnP3/3P4/PPP2PPP/R2bK2R w KQkq - 1 0"):
             pos = Position(fen)

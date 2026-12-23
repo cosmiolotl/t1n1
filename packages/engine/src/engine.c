@@ -200,8 +200,11 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
     if (ply >= MAXPLY)
         return best;
 
-    if (depth > 0 && !inchk && best + P(RAZ_MARGIN) * depth <= alpha)
-        depth = 0;      /* razoring: captures only, stored as depth 0 */
+    /* Razoring: captures only, stored as depth 0.  Never against a mate-score
+     * alpha, or a forced mate could not be proven against every defence. */
+    if (depth > 0 && !inchk && alpha < 0x7000
+        && best + P(RAZ_MARGIN) * depth <= alpha)
+        depth = 0;
     if (depth <= 0) {
         if (best >= beta)
             return best;

@@ -15,3 +15,8 @@ make size
 make qr
 make decode-qr
 ```
+
+## Known limitations
+
+- **Some zugzwang mates are missed.** In `kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1`
+  (Morphy's mate in two, `Ra6`), the win for white is cut by null-move pruning and razoring.
