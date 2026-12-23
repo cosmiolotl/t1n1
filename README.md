@@ -1,4 +1,4 @@
-<img src="dist/qr/t1n1.svg" width="64" height="64" alt="">
+<img src="t1n1.svg" width="64" height="64" alt="">
 
 # t1n1
 
