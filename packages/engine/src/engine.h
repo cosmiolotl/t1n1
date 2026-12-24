@@ -24,9 +24,8 @@ void engine_push_rep(const Position *pos);
 
 int evaluate(const Position *pos);
 
-/* Hot globals live at the fixed address T1N1_GLOBALS (checked by
- * linker/payload.ld): RIP-relative displacements differ at every use and
- * hardly compress, while a repeated constant address compresses well. */
+/* Hot globals live at the fixed address T1N1_GLOBALS so that they are
+ * better compressed  */
 typedef struct {
     Position pos;
 #ifdef T1N1_TUNE

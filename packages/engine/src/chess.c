@@ -76,7 +76,7 @@ int match_uci_cb(Position *pos, Move m, void *ctx)
     char buf[8];
     int j = 0;
 
-    /* Match the input against each legal move's spelling; buf ends in "\n". */
+    /* Match the input against each legal move's spelling */
     move_to_uci(m, buf);
     while (s[j] == buf[j])
         j++;

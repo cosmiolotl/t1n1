@@ -51,12 +51,10 @@ static inline u64 now_ms(void)
     return (u64)ts.tv_sec * 1000 + (u64)ts.tv_nsec / 1000000;
 }
 #else
-/* Out-of-line, not macros: GCC emits its own calls to these (e.g. for
- * struct copies). */
+
 void *memcpy(void *dst, const void *src, usize n);
 void *memset(void *dst, int c, usize n);
 
-/* The shipped build implements now_ms in movegen.S. */
 #ifdef T1N1_TUNE
 static inline u64 now_ms(void)
 {

@@ -9,8 +9,6 @@ __attribute__((used)) char g_line[LINE_MAX + 8];
 
 #if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
 
-/* One byte per read() needs no buffering across pipe chunks; UCI traffic is
- * tiny.  Control characters (incl. '\r') become spaces. */
 static int read_line(void)
 {
     char *p = g_line;
@@ -68,8 +66,6 @@ static const char *parse_num(const char *s, int *out)
 }
 #endif
 
-/* Keywords map to SearchLimits fields by perfect hash (GO_SLOT); unknown
- * words land in padding slots. */
 static void cmd_go(const char *s)
 {
     SearchLimits lim;

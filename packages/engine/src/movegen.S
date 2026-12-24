@@ -1,11 +1,3 @@
-/*
- * Micro-Max style: piece = type (1 PAWN_W, 2 PAWN_B, 3 K, 4 N, 5 B, 6 R, 7 Q)
- * | colour (8/16) | UNMOVED (32).  One loop generates moves and detects king
- * captures (cb == NULL).  Castling is a second king step that reaches our own
- * UNMOVED rook; phantom kings left on from, mid and to let one recursive call
- * test check, transit and landing.  Moves are applied in place around the
- * callback, with self-inverse XOR castling do/undo.
- */
     .intel_syntax noprefix
 
     .equ POS_SIDE,   0x78
@@ -21,11 +13,6 @@
     .globl gen_legal
     .type  gen_legal,@function
 
-/*
- * Legacy registers avoid REX prefixes: rbx pos, rbp cb, rdi from, rsi p (into
- * D; lodsb advances, step = [rsi - 1]), rdx to, r8 origin/castle mid square,
- * cl piece type, ch captured piece.  [rsp] = ctx.
- */
 gen_legal:
     push    rbx
     push    rbp
@@ -266,7 +253,6 @@ ret_carry:
     stc
     ret
 
-/* Self-inverse castling toggle: the same XORs do and undo the rook move. */
 toggle_castle:
     mov     edx, [rsp + 32]
     cmp     edx, [rsp + 56]
@@ -853,7 +839,7 @@ T1N1_TIME_PARAMS(T1N1_EQU)
 _start:
     sub     rsp, 80                 /* [rsp+0..63]=lim[16], [rsp+64..71]=buf */
     mov     ebx, offset g_globals + 0x7c
-    lea     r15, [rbx + G_POS]      /* r15 = &g_pos for the whole run */
+    lea     r15, [rbx + G_POS]      /* r15 = &g_pos */
 
     .globl main
     .type  main,@function
@@ -1119,8 +1105,7 @@ main:
 .Ls_bm:
     .asciz  "bestmove "
 
-/* The shipped search; engine.c / chess.c hold the bit-for-bit identical C
- * reference used by the tune and host builds. */
+/* optimized search modified from output of engine.c and chess.c */
     .section .text.search,"ax",@progbits
     .globl pos_hash
     .type  pos_hash,@function
@@ -1207,7 +1192,6 @@ match_uci_cb:
     .globl search
     .type  search,@function
 search:
-    /* rbx is still g_globals + 0x7c: every callee preserves it. */
     push    rbp
     push    r12
     push    r13

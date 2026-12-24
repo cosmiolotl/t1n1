@@ -102,7 +102,7 @@ static inline Move u_mv(u32 u)
 #endif
 
 #ifdef T1N1_EVAL_ASM
-/* The shipped evaluate() is in movegen.S; only its weights are here. */
+/* In movegen.S; only weights are here. */
 __attribute__((used, aligned(1), section(".eval_w")))
 const s8 g_eval_w[EVAL_NUM_PARAMS] = { EVAL_INIT };
 #else
@@ -160,7 +160,7 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
     int a0 = alpha, inchk = 0, best, i;
     u32 bm = 0;
 
-    /* g_stop = g_best stays 0 until a root move has been searched. */
+    /* A timeout can only stop the search after we have a legal root move. */
     if ((!(++g_nodes & 1023) && elapsed() > g_hard)
 #ifdef T1N1_TUNE
         || g_nodes > g_maxnodes
@@ -292,6 +292,7 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
         best = inchk ? ply - MATE : 0;
     if (g_stop)
         return 0;
+
 #if T1N1_F_TT
     e->key = (u32)h;
     e->move = bm ? bm : l->ttm;
