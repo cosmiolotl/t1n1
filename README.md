@@ -6,8 +6,7 @@ A chess engine that fits inside a single V40 QR code! Built and tested with GCC 
 
 You can play against T1N1 on lichess [here](https://lichess.org/?user=T1N1#friend).
 
-An earlier build scored an estimated 2370 ± 43 Elo (95% confidence interval)
-against Stockfish 19 on one AMD EPYC 9R14 thread. 
+T1N1 plays at an estimated 2360 ± 43 Elo (95% confidence interval) against Stockfish 19 on one AMD EPYC 9R14 thread. 
 
 ## Quick Start
 
