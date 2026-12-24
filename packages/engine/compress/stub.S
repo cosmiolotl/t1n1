@@ -4,13 +4,14 @@
     .text
     .globl _start
 
-    /* Setup code sits in ELF fields Linux ignores; the Phdr overlaps the Ehdr. */
+    /* Code sits in ELF fields Linux ignores; the Phdr overlaps the Ehdr. */
+    /* execve zeroes the registers: rbx, rbp and r10 start at 0. */
 __elf_base:
     .byte   0x7f, 'E', 'L', 'F'
     .byte   2, 1, 1
 _start:                             /* e_ident padding, 9 bytes */
     mov     edi, PAYLOAD_BASE
-    push    rdi                     /* the final ret enters the payload */
+    inc     ebp
     jmp     __stub_p2
     .org    0x10
     .short  2
@@ -20,10 +21,12 @@ _start:                             /* e_ident padding, 9 bytes */
     .quad   __elf_phdr - __elf_base
 __stub_p2:                          /* e_shoff, e_flags, e_ehsize: 14 bytes */
     mov     esi, offset stream
-    push    1
-    pop     r9
-    xor     r10d, r10d
-    jmp     __stub_p2b
+    push    rdi                     /* the final ret enters the payload */
+    jmp     __stub_p3
+predict:
+    push    PRIOR
+    pop     r8
+    jmp     __predict_p2
     .org    0x36
     .short  56
 __elf_phdr:
@@ -31,120 +34,93 @@ __elf_phdr:
     .short  7, 0                    /* e_shnum = 7 / PF_R|W|X */
     .quad   0
     .quad   __elf_base
-__stub_p2b:                         /* p_paddr, 8 bytes */
-    mov     r11d, HASH_MUL
-    jmp     next_byte
+__load_p2:                          /* p_paddr, 8 bytes */
+    movzx   edx, byte ptr [rdx + 1]
+    cmp     al, 1
+    jmp     __load_p3
     .org    0x58
     .quad   __file_end - __elf_base
     .quad   MEM_END - __elf_base
 
-next_byte:                          /* overlaps p_align */
-    push    1
-    pop     r12
+__predict_p2:                       /* overlaps p_align */
+    mov     r9d, MODELS             /* one context mask per nibble */
+    mov     r12d, r8d
+model_loop:
+    mov     edx, r9d
+    mov     eax, edx
+    and     edx, 15
+    xor     ah, bl
+    popcnt  ecx, edx                /* weight = popcount + 1 */
+    push    rdi
+hash_loop:
+    dec     edi
+    shr     edx, 1
+    jnc     1f
+    xor     al, [rdi]
+1:  imul    eax, eax, HASH_MUL
+    test    edx, edx
+    jnz     hash_loop
+    pop     rdi
+    shr     eax, HASH_SHIFT
+    bts     eax, TABLE_BIT
+    push    rax
+    xchg    eax, edx
+    movzx   eax, byte ptr [rdx]
+    jmp     __load_p2
+__stub_p3:                          /* trampolines: keep the jumps short */
+    jmp     next_byte
+__predict:
+    jmp     predict
+__load_p3:
+    adc     cl, 1
+    cmp     edx, 1
+    adc     cl, 0
+    shl     eax, cl
+    add     r8d, eax
+    shl     edx, cl
+    add     r12d, edx
+    shr     r9d, 4
+    jnz     model_loop
 
-next_bit:
+    add     r8d, r12d
+    mov     eax, ebp
+    mul     r12d
+    div     r8d
+    sub     ebp, eax
+    sub     r10d, eax
+    jnc     got_bit
+    add     r10d, eax
+    mov     ebp, eax
+got_bit:
+    sbb     eax, eax
+    inc     eax                     /* bit = the counter that missed */
+    mov     cl, NUM_MODELS
+update_loop:
+    pop     rdx
+    inc     byte ptr [rdx]
+    inc     byte ptr [rdx + 1]
+    shr     byte ptr [rdx + rax], 1
+    loop    update_loop
+    shr     al, 1
+    adc     bl, bl
+    jnc     normalize
+    xchg    eax, ebx
+    stosb
+    cmp     di, (PAYLOAD_END & 65535)
+    jae     done
+next_byte:
+    inc     ebx
 normalize:
-    mov     eax, r9d
+    mov     eax, ebp
     shr     eax, 24
-    jnz     predict
-    shl     r9d, 8
+    jnz     __predict
+    shl     ebp, 8
     shl     r10d, 8
     lodsb
     mov     r10b, al
     jmp     normalize
-
-predict:
-    push    rsi
-    mov     esi, offset models
-    push    PRIOR
-    pop     rbx
-    mov     ebp, ebx
-
-model_loop:
-    xor     eax, eax
-    lodsb
-    mov     edx, eax
-    xchg    al, ah
-    mov     ecx, edi
-hash_loop:
-    dec     ecx
-    shr     edx, 1                  /* CF = byte [rcx] is in the context */
-    jnc     hash_skip
-    xor     al, [rcx]
-    imul    eax, r11d
-hash_skip:
-    test    edx, edx
-    jnz     hash_loop
-
-    xor     eax, r12d
-    imul    eax, r11d
-    shr     eax, 32 - TABLE_BITS
-    lea     eax, [rax * 2 + TABLE]
-    push    rax                     /* popped by update_loop */
-
-    xchg    eax, edx
-    lodsb                           /* bit 7 = last model; shl ignores it */
-    xchg    eax, ecx
-    movzx   eax, byte ptr [rdx]
-    movzx   edx, byte ptr [rdx + 1]
-    cmp     eax, 1                  /* shift + 1 if either count is 0 */
-    adc     cl, 0
-    cmp     edx, 1
-    adc     cl, 0
-    shl     eax, cl
-    add     ebx, eax
-    shl     edx, cl
-    add     ebp, edx
-    test    cl, cl
-    jns     model_loop
-
-    add     ebx, ebp
-    mov     eax, r9d
-    mul     ebp
-    div     ebx
-    sub     r9d, eax
-    sub     r10d, eax
-    jnc     got_bit
-    add     r10d, eax               /* bit 1: undo, sets CF */
-    mov     r9d, eax
-got_bit:
-    sbb     eax, eax
-    neg     eax
-
-    push    NUM_MODELS
-    pop     rcx
-update_loop:
-    pop     rdx
-    inc     byte ptr [rdx + rax]    /* wraps mod 256, as in cm.py */
-    xor     al, 1
-    shr     byte ptr [rdx+rax], 1
-    adc     byte ptr [rdx+rax], 0
-    xor     al, 1
-    loop    update_loop
-
-    pop     rsi
-    shr     al, 1                   /* CF = decoded bit, eax = 0 */
-    adc     r12b, r12b              /* CF = leading 1, out after 8 bits */
-    jnc     next_bit
-    xchg    eax, r12d
-    stosb
-    /* One 64 KiB region (payload.ld): di is enough. */
-    cmp     di, (PAYLOAD_END & 65535)
-    jb      next_byte
-    .if WEIGHT_COUNT
-    /* Undo the delta coding of the eval table. */
-    mov     di, (WEIGHTS & 65535)
-    mov     cx, WEIGHT_COUNT        /* rcx = 0 here */
-    xor     eax, eax
-undelta:
-    add     al, [rdi]
-    stosb
-    loop    undelta
-    .endif
+done:
     ret
-
-models:
-    .incbin "models.bin"
 stream:
     .incbin "stream.bin"
 __file_end:

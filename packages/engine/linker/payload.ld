@@ -9,28 +9,28 @@ SECTIONS
         KEEP(*(.text._start))          /* entry == base */
         /* Order found by trial: compresses best. */
         *(.text.search)
-        *(.text.push_rep)
-        *(.text.move_to_uci)
-        *(.text.pos_hash)
-        *(.text.hist_add)
-        *(.rodata.uci_str)
-        *(.rodata.PIECE_CHARS)
         *(.text.out)
-        *(.text.elapsed)
+        *(.text.move_to_uci)
+        *(.text.hist_add)
+        *(.text.hist_key)
         *(.text.pos_start)
+        *(.text.elapsed)
+        *(.text.pos_hash)
         *(.text.attacked)
-        *(.rodata.back_rank)
+        *(.text.push_rep)
         *(.text.gen_moves)
         *(.text.evaluate)
-        *(.text.hist_key)
         *(.text.eval_add)
         *(.text.eval_patk)
         *(.rodata.movegen)
+        *(.rodata.back_rank)
+        *(.rodata.PIECE_CHARS)
+        *(.rodata.uci_str)
         *(.text.eval_row3)
         *(.text .text.*)
         *(.rodata .rodata.*)
         *(.data .data.*)
-        *(.eval_w)                     /* last: the stub undoes its delta coding */
+        *(.eval_w)
         __payload_end = .;
     }
 

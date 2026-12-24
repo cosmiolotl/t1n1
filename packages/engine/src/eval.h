@@ -20,25 +20,27 @@
 #define EVAL_I_PASS_CHAIN  10
 #define EVAL_I_PATK        11
 #define EVAL_I_THREAT      12
-#define EVAL_I_PPROT       13
+#define EVAL_I_PHALANX     13
 #define EVAL_I_MOB         14
 #define EVAL_I_PASS        18
 #define EVAL_I_PASS_FREE   24
-#define EVAL_HALF_PARAMS   270
+#define EVAL_I_FILE        30
+#define EVAL_I_PROT        36
+#define EVAL_HALF_PARAMS   282
 #define EVAL_NUM_PARAMS    (2 * EVAL_HALF_PARAMS)
 
 static inline unsigned eval_square(unsigned t, unsigned rank, int file)
 {
-    return t < 2 ? 22 + t * 56 + rank * 8 + file
-                 : 78 + t * 32 + rank * 4 + (file ^ (-(file >> 2) & 7));
+    return t < 2 ? 34 + t * 56 + rank * 8 + file
+                 : 90 + t * 32 + rank * 4 + (file ^ (-(file >> 2) & 7));
 }
 
 #define EVAL_INIT                                                        \
     EVAL_MAT_MG, EVAL_EXTRA_MG, EVAL_POS_MG, EVAL_MOB_MG,                \
-    EVAL_PASS_MG, EVAL_PASS_FREE_MG,                                     \
+    EVAL_PASS_MG, EVAL_PASS_FREE_MG, EVAL_FILE_MG, EVAL_PROT_MG,         \
     EVAL_P_MG, EVAL_K_MG, EVAL_N_MG, EVAL_B_MG, EVAL_R_MG, EVAL_Q_MG,    \
     EVAL_MAT_EG, EVAL_EXTRA_EG, EVAL_POS_EG, EVAL_MOB_EG,                \
-    EVAL_PASS_EG, EVAL_PASS_FREE_EG,                                     \
+    EVAL_PASS_EG, EVAL_PASS_FREE_EG, EVAL_FILE_EG, EVAL_PROT_EG,         \
     EVAL_P_EG, EVAL_K_EG, EVAL_N_EG, EVAL_B_EG, EVAL_R_EG, EVAL_Q_EG
 
 #ifdef T1N1_TUNE
@@ -137,10 +139,16 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
         EVAL_ADD(EVAL_I_MAT(t), c);
         EVAL_ADD(eval_square(t, rank, f), c);
 
+        for (int s = sq + step; !(s & 0x88); s += step)
+            if ((unsigned)(b[s] & 7) - 1 < 2)
+                EVAL_ADD(EVAL_I_FILE + t, c);
+        if (eval_patk(b, sq, -step, own_p))
+            EVAL_ADD(EVAL_I_PROT + t, c);
+
         if (t == 0) {
             int neighbours = eval_row3(b, sq, own_p) - 1;
-            if (neighbours || eval_patk(b, sq, -step, own_p))
-                EVAL_ADD(EVAL_I_PPROT, c);
+            if (neighbours)
+                EVAL_ADD(EVAL_I_PHALANX, c);
             int passed = 1;
             for (int s = sq + step; !(s & 0x88); s += step) {
                 if (eval_row3(b, s, opp_p)) {
@@ -167,8 +175,11 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
                     EVAL_ADD(EVAL_I_KSH1, c * sh);
             }
         } else {
-            if (t == 3)
-                bish += is_b ? 16 : 1;
+            if (t == 3) {
+                if (bish & own_p)
+                    EVAL_ADD(EVAL_I_BPAIR, c);
+                bish |= own_p;
+            }
             phase += t < 4 ? 1 : t == 4 ? 2 : 4;
 
             if (eval_patk(b, sq, step, opp_p))
@@ -201,11 +212,8 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
         }
     }
 
-    int bp = ((bish & 14) != 0) - (bish >= 32);
-    if (bp)
-        EVAL_ADD(EVAL_I_BPAIR, bp);
     EVAL_ADD(EVAL_I_TEMPO, pos->side == WHITE ? 1 : -1);
-    return phase > 24 ? 24 : phase;
+    return phase;
 }
 
 #endif

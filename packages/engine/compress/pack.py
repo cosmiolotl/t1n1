@@ -33,6 +33,7 @@ ELF_HEADER_SIZE = 120
 PACKED_HEADER_SIZE = 104
 RAW_BASE = 0x400000
 PACKED_BASE = 0x3FF000
+TABLE_BIT = 27
 
 
 def run(cmd):
@@ -67,11 +68,11 @@ def load_payload(elf, binfile):
     return data, syms
 
 
-def weight_span(elf):
+def weight_count(elf):
     for line in run(["nm", "-S", elf]).splitlines():
         fields = line.split()
         if len(fields) == 4 and fields[3] == "g_eval_w":
-            return int(fields[0], 16) - RAW_BASE - ELF_HEADER_SIZE, int(fields[1], 16)
+            return int(fields[1], 16)
     sys.exit(f"pack.py: {elf} lacks g_eval_w")
 
 
@@ -107,70 +108,40 @@ def cmd_raw(args):
 def cmd_packed(args):
     data, syms = load_payload(args.elf, args.bin)
     models = json.loads(args.models) if args.models else cm.DEFAULT_MODELS
-    models = [tuple(m) for m in models]
-    offset, size = weight_span(args.elf)
-    coded = cm.delta_weights(data, offset, size)
-    if cm.delta_weights(coded, offset, size, inverse=True) != data:
-        raise AssertionError("eval delta round-trip failed")
-
     build = os.path.dirname(os.path.abspath(args.output))
-
-    if any(not 0 <= w < 24 for _, w in models):
-        sys.exit("pack.py: model weights must be 0..23")
-    # bit 7 = last model
-    models_bin = bytearray(b for m in models for b in m)
-    models_bin[-1] |= 0x80
-    models_bin = bytes(models_bin)
-
-    table = (syms["__bss_end"] + 0xFFF) & ~0xFFF
-    table_size = 2 << cm.TABLE_BITS
-    symbols = {
+    if syms["__bss_end"] > 1 << TABLE_BIT:
+        sys.exit("pack.py: .bss overlaps the decoder's table")
+    stream = cm.compress(data, models)
+    image = assemble("stub.S", PACKED_BASE, {
         "PAYLOAD_BASE": syms["__payload_start"],
         "PAYLOAD_END": syms["__payload_end"],
-        "PAYLOAD_ENTRY": syms["_start"],
-        "TABLE": table,
-        "TABLE_BITS": cm.TABLE_BITS,
-        "MEM_END": table + table_size,
+        "TABLE_BIT": TABLE_BIT,
+        "MEM_END": (1 << TABLE_BIT) + (1 << cm.TABLE_BITS) + 1,
+        "MODELS": cm.pack_models(models),
         "NUM_MODELS": len(models),
+        "HASH_SHIFT": 32 - cm.TABLE_BITS,
         "HASH_MUL": cm.HASH_MUL,
         "PRIOR": cm.PRIOR,
-        "WEIGHTS": syms["__payload_start"] + offset,
-    }
-
-    # Delta coding hurts sparse tables: build both images, keep the smaller.
-    with tempfile.TemporaryDirectory(dir=build) as tmp:
-        candidates = []
-        for encoding, payload in (("plain", data), ("delta", coded)):
-            stream = cm.compress(payload, models)
-            path = os.path.join(tmp, encoding)
-            symbols["WEIGHT_COUNT"] = size if encoding == "delta" else 0
-            image = assemble("stub.S", PACKED_BASE, symbols,
-                             {"models.bin": models_bin, "stream.bin": stream}, path)
-            candidates.append((image, stream, encoding, path))
-        image, stream, encoding, path = min(candidates, key=lambda c: len(c[0]))
-        os.replace(path, args.output)
+    }, {"stream.bin": stream}, args.output)
 
     # The decoder reads up to 4 bytes past the stream: keep them off its output.
     if PACKED_BASE + len(image) + 8 > syms["__payload_start"]:
         sys.exit("pack.py: packed image overlaps the payload area")
-    if not image.endswith(models_bin + stream):
+    if not image.endswith(stream):
         sys.exit("pack.py: unexpected image layout")
 
-    stub = len(image) - PACKED_HEADER_SIZE - len(models_bin) - len(stream)
+    stub = len(image) - PACKED_HEADER_SIZE - len(stream)
     report = {
         "payload": len(data),
         "bss": syms["__bss_end"] - syms["__payload_end"],
         "elf_header": PACKED_HEADER_SIZE,
         "decoder": stub,
-        "models": len(models_bin),
         "stream": len(stream),
         "total": len(image),
         "limit": args.limit,
         "model_list": models,
         "table_bits": cm.TABLE_BITS,
-        "weight_encoding": encoding,
-        "weight_offset": offset,
-        "weight_count": size,
+        "weight_count": weight_count(args.elf),
     }
     with open(os.path.join(build, "pack-report.json"), "w") as f:
         json.dump(report, f, indent=2)
@@ -193,11 +164,10 @@ def print_report(r, build):
     if os.path.exists(raw):
         lines.append(f"  build/t1n1-raw              {os.path.getsize(raw):6d} bytes")
     lines += [
-        f"  evaluation weights         {r['weight_count']:6d} s8 ({r['weight_encoding']})",
+        f"  evaluation weights         {r['weight_count']:6d} s8",
         "  build/t1n1 breakdown:",
         f"    ELF header                {r['elf_header']:6d}",
         f"    CM decoder stub           {r['decoder']:6d}",
-        f"    model list ({len(r['model_list']):2d} models)    {r['models']:6d}",
         f"    compressed stream         {r['stream']:6d}  "
         f"({pct(r['stream'], r['payload'])} of payload)",
         f"  build/t1n1 total            {r['total']:6d} bytes  "
@@ -223,11 +193,8 @@ def cmd_size(args):
 
 def cmd_search(args):
     data = open(args.bin, "rb").read()
-    elf = args.elf or os.path.splitext(args.bin)[0] + ".elf"
-    if not args.plain and os.path.isfile(elf):
-        data = cm.delta_weights(data, *weight_span(elf))
-    print(f"searching models for {len(data)} bytes (this takes a few minutes)...")
-    models = cm.search(data, max_models=args.max_models)
+    print(f"searching models for {len(data)} bytes (this takes a minute)...")
+    models = cm.search(data)
     print("models:", json.dumps(models))
     print(f"exact size with these models: {len(cm.compress(data, models))} bytes "
           f"(defaults: {len(cm.compress(data))})")
@@ -243,16 +210,13 @@ def main():
         p.add_argument("--bin", required=True, help="flat payload (objcopy -O binary)")
         p.add_argument("-o", "--output", required=True)
         if name == "packed":
-            p.add_argument("--models", help='JSON list of [mask, weight] pairs')
+            p.add_argument("--models", help='JSON list of 4-bit context masks')
             p.add_argument("--limit", type=int, default=QR_LIMIT,
                            help=f"maximum file size (default {QR_LIMIT}, QR 40-L)")
     p = sub.add_parser("size")
     p.add_argument("--build", default=os.path.join(ROOT, "build"))
     p = sub.add_parser("search")
     p.add_argument("--bin", required=True)
-    p.add_argument("--elf", help="linked ELF (default: .elf next to --bin)")
-    p.add_argument("--plain", action="store_true", help="search without weight deltas")
-    p.add_argument("--max-models", type=int, default=12)
     args = ap.parse_args()
     {"raw": cmd_raw, "packed": cmd_packed, "size": cmd_size,
      "search": cmd_search}[args.cmd](args)

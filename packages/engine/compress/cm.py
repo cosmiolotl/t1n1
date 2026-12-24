@@ -2,83 +2,75 @@
 Context mixing and a 32-bit LZMA-style range coder, integer only.
 stub.S mirrors decompress().
 
-context: the bytes at the positions set in mask (bit j = j + 1 back) and the
-         bits decoded so far, hashed into one shared table of (n0, n1)
-mix:     s_b = PRIOR + sum(n_b << weight), weight + 1 if n0 or n1 is 0
-         P(1) = s1 / (s0 + s1)
-update:  hit = (hit + 1) mod 256, miss = (miss + 1) // 2
-stream:  trailing zero bytes are dropped: the kernel zero-fills the page
+context: a 4-bit mask (bit j = the byte j + 1 back) and the bits decoded so
+         far, hashed into one shared table; counters n0, n1 at slot, slot + 1
+mix:     s_b = PRIOR + sum(n_b << weight), weight = popcount(mask) + 1,
+         one more if n0 or n1 is 0; P(1) = s1 / (s0 + s1)
+update:  n = (n + 1) mod 256 for both, then miss //= 2
+stream:  bits are coded inverted; trailing zero bytes are dropped: the kernel
+         zero-fills the page
 """
 
-HASH_MUL = 0x9E3779B1
-TABLE_BITS = 24
-PRIOR = 5
+HASH_MUL = 0xE3AB9ADD
+TABLE_BITS = 25
+PRIOR = 7
 MASK32 = 0xFFFFFFFF
+HISTORY = 4
 
-DEFAULT_MODELS = [
-    (0x01, 2), (0x00, 0), (0x02, 1), (0x03, 3),
-    (0x04, 0), (0x09, 3), (0x05, 2), (0x06, 1),
-]
+DEFAULT_MODELS = [2, 3, 5, 11, 0, 9, 6, 1]
 
 
-def delta_weights(data, offset, size, *, inverse=False):
-    if offset < 0 or size <= 0 or offset + size > len(data):
-        raise ValueError("weight table outside payload")
-    out = bytearray(data)
-    for i in range(offset + 1, offset + size):
-        out[i] = (data[i] + out[i - 1] if inverse else data[i] - data[i - 1]) & 255
-    return bytes(out)
+def pack_models(models):
+    """One mask per nibble, first model lowest."""
+    if not 1 <= len(models) <= 8 or not models[-1]:
+        raise ValueError("need 1..8 models, the last one nonzero")
+    if any(not 0 <= m < 16 for m in models):
+        raise ValueError("context masks must be 0..15")
+    return sum(m << 4 * k for k, m in enumerate(models))
 
 
-def _byte_hashes(data, models):
-    n = len(data)
-    padded = bytes(8) + bytes(data)
-    out = []
-    for i in range(n):
-        row = []
-        for mask, _ in models:
-            h = mask << 8
-            j = 0
-            m = mask
-            while m:
-                if m & 1:
-                    h = ((h ^ padded[8 + i - 1 - j]) * HASH_MUL) & MASK32
-                m >>= 1
-                j += 1
-            row.append(h)
-        out.append(row)
-    return out
+def history(data, i):
+    """The bytes before data[i], nearest first."""
+    return [data[i - 1 - j] if i > j else 0 for j in range(HISTORY)]
 
 
 class _Model:
     def __init__(self, models):
-        if not 1 <= len(models) <= 255:
-            raise ValueError("need 1..255 models")
-        self.models = list(models)
-        self.n0 = {}
-        self.n1 = {}
+        packed = pack_models(models)
+        self.seeds = [packed >> 4 * k for k in range(len(models))]
+        self.table = {}
 
-    def predict(self, hashes, c):
+    def predict(self, prev, c):
         s0 = s1 = PRIOR
         slots = []
-        shift_down = 32 - TABLE_BITS
-        for (mask, weight), h in zip(self.models, hashes):
-            slot = (((h ^ c) * HASH_MUL) & MASK32) >> shift_down
+        get = self.table.get
+        for seed in self.seeds:
+            mask = seed & 15
+            weight = mask.bit_count() + 1
+            h = seed ^ c << 8
+            j = 0
+            while True:
+                if mask & 1:
+                    h ^= prev[j]
+                h = h * HASH_MUL & MASK32
+                mask >>= 1
+                j += 1
+                if not mask:
+                    break
+            slot = h >> (32 - TABLE_BITS)
             slots.append(slot)
-            a = self.n0.get(slot, 0)
-            b = self.n1.get(slot, 0)
-            sh = weight + (1 if a == 0 or b == 0 else 0)
+            a, b = get(slot, 0), get(slot + 1, 0)
+            sh = weight + (a == 0 or b == 0)
             s0 += a << sh
             s1 += b << sh
         return s0, s1, slots
 
     def update(self, slots, bit):
-        hit, miss = (self.n1, self.n0) if bit else (self.n0, self.n1)
+        table = self.table
         for slot in reversed(slots):  # the stub pops slots in reverse
-            hit[slot] = (hit.get(slot, 0) + 1) & 255
-            v = miss.get(slot, 0)
-            if v > 1:
-                miss[slot] = (v + 1) >> 1
+            for k in (slot, slot + 1):
+                table[k] = table.get(k, 0) + 1 & 255
+            table[slot + 1 - bit] >>= 1
 
 
 class _RangeEncoder:
@@ -137,16 +129,16 @@ class _RangeEncoder:
 def compress(data, models=DEFAULT_MODELS):
     data = bytes(data)
     model = _Model(models)
-    hashes = _byte_hashes(data, models)
     rc = _RangeEncoder()
     for i, byte in enumerate(data):
+        prev = history(data, i)
         c = 1
         for k in range(7, -1, -1):
-            bit = (byte >> k) & 1
-            s0, s1, slots = model.predict(hashes[i], c)
+            bit = ~byte >> k & 1
+            s0, s1, slots = model.predict(prev, c)
             rc.encode(bit, s0, s1)
             model.update(slots, bit)
-            c = c * 2 + bit
+            c = c * 2 + 1 - bit
     stream = rc.finish()
     if decompress(stream, len(data), models) != data:
         raise AssertionError("CM round-trip failed (compressor bug)")
@@ -159,30 +151,21 @@ def decompress(stream, n, models=DEFAULT_MODELS):
     out = bytearray()
     rng, code = 1, 0
     for i in range(n):
-        row = []
-        for mask, _ in models:
-            h, j, m = mask << 8, 0, mask
-            while m:
-                if m & 1:
-                    prev = out[i - 1 - j] if i - 1 - j >= 0 else 0
-                    h = ((h ^ prev) * HASH_MUL) & MASK32
-                m >>= 1
-                j += 1
-            row.append(h)
+        prev = history(out, i)
         c = 1
         while c < 256:
             while rng < 1 << 24:
                 rng <<= 8
                 code = ((code << 8) & MASK32) | (stream[pos] if pos < len(stream) else 0)
                 pos += 1
-            s0, s1, slots = model.predict(row, c)
+            s0, s1, slots = model.predict(prev, c)
             bound = rng * s1 // (s0 + s1)
             if code < bound:
                 bit, rng = 1, bound
             else:
                 bit, code, rng = 0, code - bound, rng - bound
             model.update(slots, bit)
-            c = c * 2 + bit
+            c = c * 2 + 1 - bit
         out.append(c & 0xFF)
     return bytes(out)
 
@@ -192,8 +175,7 @@ def _mask_stats(data, mask):
     n0s, n1s = [], []
     t0, t1 = {}, {}
     for i, byte in enumerate(data):
-        ctx = tuple(data[i - 1 - j] if i - 1 - j >= 0 else 0
-                    for j in range(8) if mask >> j & 1)
+        ctx = tuple(b for j, b in enumerate(history(data, i)) if mask >> j & 1)
         c = 1
         for k in range(7, -1, -1):
             bit = (byte >> k) & 1
@@ -201,12 +183,8 @@ def _mask_stats(data, mask):
             a, b = t0.get(key, 0), t1.get(key, 0)
             n0s.append(a)
             n1s.append(b)
-            if bit:
-                t1[key] = 255 if b == 255 else b + 1
-                t0[key] = (a + 1) >> 1
-            else:
-                t0[key] = 255 if a == 255 else a + 1
-                t1[key] = (b + 1) >> 1
+            a, b = a + 1 & 255, b + 1 & 255
+            t0[key], t1[key] = (a >> 1, b) if bit else (a, b >> 1)
             c = c * 2 + bit
     return n0s, n1s
 
@@ -227,55 +205,33 @@ def _cost_bits(bits, S0, S1):
     return total
 
 
-def search(data, max_models=12, weights=range(0, 7), log=print):
+def search(data, log=print):
     data = bytes(data)
     bits = [(byte >> k) & 1 for byte in data for k in range(7, -1, -1)]
-    masks = [m for m in range(256) if bin(m).count("1") <= 4] + [0xFF]
-    cache = {}
+    contrib = [_contrib(_mask_stats(data, m), m.bit_count() + 1) for m in range(16)]
 
-    def contrib(mask, w):
-        if (mask, w) not in cache:
-            if (mask, -1) not in cache:
-                cache[(mask, -1)] = _mask_stats(data, mask)
-            cache[(mask, w)] = _contrib(cache[(mask, -1)], w)
-        return cache[(mask, w)]
+    def add(sums, mask, sign=1):
+        return [[x + sign * y for x, y in zip(s, a)] for s, a in zip(sums, contrib[mask])]
 
-    def sums(models):
-        S0 = [PRIOR] * len(bits)
-        S1 = [PRIOR] * len(bits)
-        for m, w in models:
-            a0, a1 = contrib(m, w)
-            S0 = [x + y for x, y in zip(S0, a0)]
-            S1 = [x + y for x, y in zip(S1, a1)]
-        return S0, S1
+    def best_mask(sums):
+        return min((_cost_bits(bits, *add(sums, m)), m) for m in range(16))
 
     chosen = []
-    best = _cost_bits(bits, *sums(chosen))
-    while len(chosen) < max_models:
-        S0, S1 = sums(chosen)
-        cand = None
-        for m in masks:
-            if any(m == cm for cm, _ in chosen):
-                continue
-            for w in weights:
-                a0, a1 = contrib(m, w)
-                c = _cost_bits(bits, [x + y for x, y in zip(S0, a0)],
-                               [x + y for x, y in zip(S1, a1)])
-                if cand is None or c < cand[0]:
-                    cand = (c, m, w)
-        # 16 bits of header per model + 8 of margin
-        if cand is None or cand[0] > best - 24:
-            break
-        best = cand[0]
-        chosen.append((cand[1], cand[2]))
-        log(f"  + mask {cand[1]:#04x} weight {cand[2]}: ~{best / 8:.0f} bytes")
-
-        for idx in range(len(chosen)):
-            for w in weights:
-                trial = list(chosen)
-                trial[idx] = (trial[idx][0], w)
-                c = _cost_bits(bits, *sums(trial))
-                if c < best:
-                    best, chosen = c, trial
-    log(f"  search result: ~{best / 8:.0f} bytes with {len(chosen)} models")
+    sums = [[PRIOR] * len(bits)] * 2
+    while len(chosen) < 8:
+        best, mask = best_mask(sums)
+        chosen.append(mask)
+        sums = add(sums, mask)
+        log(f"  + mask {mask:#03x}: ~{best / 8:.0f} bytes")
+    improved = True
+    while improved:
+        improved = False
+        for k, old in enumerate(chosen):
+            rest = add(sums, old, -1)
+            cost, mask = best_mask(rest)
+            if cost < best:
+                best, chosen[k], improved = cost, mask, True
+                sums = add(rest, mask)
+    chosen.sort()  # a nonzero mask must come last
+    log(f"  search result: ~{best / 8:.0f} bytes")
     return chosen

@@ -122,13 +122,10 @@ class TestArtifacts(unittest.TestCase):
     def test_weight_roundtrip(self):
         with open(os.path.join(BUILD, "pack-report.json")) as f:
             report = json.load(f)
-        self.assertEqual(report["weight_count"], 540)
+        self.assertEqual(report["weight_count"], 564)
         with open(PACKED, "rb") as f:
             stream = f.read()[-report["stream"]:]
         payload = cm.decompress(stream, report["payload"], report["model_list"])
-        if report["weight_encoding"] == "delta":
-            payload = cm.delta_weights(payload, report["weight_offset"],
-                                       report["weight_count"], inverse=True)
         with open(os.path.join(BUILD, "payload.bin"), "rb") as f:
             self.assertEqual(payload, f.read())
 
@@ -622,7 +619,12 @@ class TestTuneBuild(unittest.TestCase):
             (9, "k7/8/8/8/8/3p4/8/K7 b - - 0 1", -3),
             (9, "k7/8/8/8/8/3P4/8/K7 w - - 0 1", 0),  # too early
             (10, "k7/8/8/2PP4/8/8/8/K7 w - - 0 1", 2),  # neighbours
-            (13, "k7/8/8/3P4/2P5/8/8/K7 w - - 0 1", 1),  # diagonal support
+            (13, "k7/8/8/3P4/2P5/8/8/K7 w - - 0 1", 0),  # no neighbour
+            # Pawns ahead on the file: 2 and 1 for White, 2 for Black.
+            (30, "k7/8/3p4/8/3P4/3P4/8/K7 w - - 0 1", 1),
+            (34, "k7/3p4/8/3P4/8/8/3R4/K7 w - - 0 1", 2),  # both colours count
+            (36, "k7/8/8/3P4/2P5/8/8/K7 w - - 0 1", 1),  # defended by a pawn
+            (38, "k7/8/2p1p3/3n4/8/8/8/K7 w - - 0 1", -1),  # once, not twice
             # A pawn on d7 takes c6 and e6 out of the knight's eight squares.
             (14, "k7/8/8/8/3N4/8/8/K7 w - - 0 1", 4),
             (14, "k7/3p4/8/8/3N4/8/8/K7 w - - 0 1", 3),
@@ -631,7 +633,7 @@ class TestTuneBuild(unittest.TestCase):
             with self.subTest(index=index, fen=fen):
                 script = position_cmd(fen) + "\n"
                 for value in (0, 1):
-                    for offset in (0, 270):
+                    for offset in (0, 282):
                         script += f"setoption name Eval_{index + offset} value {value}\n"
                     script += "eval\n"
                 out, code = run(TUNE, script + "quit\n")
@@ -685,7 +687,7 @@ class TestTuneBuild(unittest.TestCase):
     def test_eval_and_setoption(self):
         black = START_FEN.replace(" w ", " b ")
         script = ("eval\nposition fen " + black + "\neval\n"
-                  "setoption name Eval_6 value 0\nsetoption name Eval_276 value 0\n"
+                  "setoption name Eval_6 value 0\nsetoption name Eval_288 value 0\n"
                   "eval\nposition fen 4k3/8/8/8/8/8/8/3QK3 w - - 0 1\neval\n"
                   "position fen 4k3/8/8/8/8/8/8/3QK3 b - - 0 1\neval\nquit\n")
         out, code = run(TUNE, script)
@@ -877,7 +879,7 @@ class TestHostBuild(unittest.TestCase):
         p0, w0, nw = map(int, lines[2].split()[1:])
         self.assertGreater(p0, 0)
         self.assertGreater(w0, 0)
-        self.assertEqual(nw, 540)
+        self.assertEqual(nw, 564)
         move = lines[3].split()[1]
         kiwipete = PERFT[1][0]
         self.assertIn(move, Position(kiwipete).legal_moves())

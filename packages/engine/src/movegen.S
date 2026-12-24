@@ -316,16 +316,18 @@ move_to_uci:
 #include "params.h"
 #endif
 
-/* r13 = phase | white bishops << 8 | black bishops << 12
+/* r13 = phase | bishop seen: bit 9 white, bit 18 black
  * r11 = own pawn (9/18), ^ 27 = enemy pawn, & 24 = own colour */
-    .equ EVAL_HALF, 270             /* EVAL_HALF_PARAMS */
+    .equ EVAL_HALF, 282             /* EVAL_HALF_PARAMS */
 
     .section .text.evaluate,"ax",@progbits
     .globl evaluate
     .type  evaluate,@function
-evaluate:
-    push    rbx
+evaluate:                           /* clobbers rbp: search reloads it */
+#ifdef T1N1_PERFT
     push    rbp
+#endif
+    push    rbx
     push    r13
     push    r14
     push    r15
@@ -369,38 +371,56 @@ evaluate:
     cmp     dl, 2
     jae     3f
     shl     eax, 3
-    lea     eax, [rax + rcx + 22]   /* P table */
+    lea     eax, [rax + rcx + 34]   /* P table */
     test    dl, dl
     jz      4f
-    add     eax, 56                 /* K table: 22 + 56 */
+    add     eax, 56                 /* K table: 34 + 56 */
     jmp     4f
 3:  cmp     cl, 4
     jb      5f
     xor     cl, 7
-5:  lea     eax, [rcx + rax*4 + 78] /* N/B/R/Q tables: 78 + t * 32 */
+5:  lea     eax, [rcx + rax*4 + 90] /* N/B/R/Q tables: 90 + t * 32 */
     shl     edx, 5
     add     eax, edx
 4:  call    .Le_add
 
     imul    esi, r8d, 16
-    cmp     ebp, 1
+    mov     ecx, ebx
+.Le_file:                           /* each pawn ahead on the file */
+    add     ecx, esi
+    test    cl, 0x88
+    jnz     1f
+    movzx   eax, byte ptr [rdi + rcx]
+    and     al, 7
+    dec     eax
+    cmp     al, 2                   /* PAWN_W, PAWN_B */
+    jae     .Le_file
+    lea     eax, [rbp + 30]         /* EVAL_I_FILE */
+    call    .Le_add
+    jmp     .Le_file
+1:  mov     eax, ebx
+    mov     edx, r11d
+    call    .Le_patk_own
+    jnz     1f
+    lea     eax, [rbp + 36]         /* EVAL_I_PROT */
+    call    .Le_add
+1:  cmp     ebp, 1
     jbe     .Le_pk
 
     mov     al, 1                   /* phase: N/B 1, R 2, Q 4 */
-    cmp     ebp, 3                  /* B */
-    jne     13f
-    xor     ecx, ecx
-    inc     ch
-    test    r11b, 16                /* BLACK */
-    jz      14f
-    shl     ecx, 4
-14: add     r13d, ecx
-13: cmp     ebp, 4                  /* R */
+    cmp     ebp, 4                  /* R */
     jb      15f
     lea     eax, [rax + rax]
     je      15f
     add     al, al
 15: add     r13b, al
+    cmp     ebp, 3                  /* B */
+    jne     13f
+    bts     r13d, r11d              /* CF = not the first */
+    jnc     13f
+    mov     al, 7                   /* EVAL_I_BPAIR */
+    call    .Le_addb
+13:
 
     mov     eax, ebx
     call    .Le_patk_opp
@@ -461,10 +481,8 @@ evaluate:
     call    .Le_row3
     dec     ecx
     mov     ebp, ecx
-    jnz     1f
-    call    .Le_patk_own
-    jnz     6f
-1:  mov     al, 13                  /* EVAL_I_PPROT */
+    jz      6f
+    mov     al, 13                  /* EVAL_I_PHALANX */
     call    .Le_addb
 6:  mov     eax, ebx
     mov     edx, r11d
@@ -526,8 +544,6 @@ evaluate:
     add     eax, ebx
     push    rax
     lea     eax, [rbx + rsi]
-    test    al, 0x88
-    jnz     .Le_next
     mov     edx, r11d
     call    .Le_row3
     mov     al, 8                   /* EVAL_I_KSH1 */
@@ -536,17 +552,6 @@ evaluate:
 .Le_next:
     dec     ebx
     jns     .Le_loop
-
-    mov     eax, r13d
-    shr     eax, 8
-    xor     r8d, r8d
-    test    al, 14                  /* white bishops >= 2 */
-    setnz   r8b
-    cmp     al, 32                  /* black bishops >= 2 */
-    jb      25f
-    dec     r8d
-25: mov     al, 7                   /* EVAL_I_BPAIR */
-    call    .Le_addb
 
     /* r8d = side sign, reused by the taper */
     push    1
@@ -558,11 +563,7 @@ evaluate:
     call    .Le_addb
 
     movzx   eax, r13b
-    cmp     al, 24                  /* full phase */
-    jbe     27f
-    push    24
-    pop     rax
-27: sub     r14d, r15d
+    sub     r14d, r15d
     imul    r14d, eax
     imul    r15d, r15d, 24
     lea     eax, [r14 + r15]
@@ -582,8 +583,10 @@ evaluate:
     pop     r15
     pop     r14
     pop     r13
-    pop     rbp
     pop     rbx
+#ifdef T1N1_PERFT
+    pop     rbp
+#endif
     ret
 
     .section .text.eval_add,"ax",@progbits
