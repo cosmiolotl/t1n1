@@ -43,7 +43,7 @@ typedef int (*MoveCb)(Position *pos, Move m, void *ctx);
  * it returns 1 iff pos->side can capture a king. */
 int gen_legal(Position *pos, MoveCb cb, void *ctx);
 
-/* Global mode flag for gen_legal() (captures only); reset it right after. */
+/* In quiescence generate captures and promotions. Reset after gen_legal(). */
 extern u8 g_caps_only;
 
 static inline int in_check(Position *pos)

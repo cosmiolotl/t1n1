@@ -260,14 +260,16 @@ new_game:
             continue;
         }
 #endif
-#ifdef T1N1_TUNE
-        if (match_word(cmd, "setoption")) {
-            cmd_setoption(args);
-            continue;
-        }
+#if defined(T1N1_PERFT) || defined(T1N1_TUNE)
         if (match_word(cmd, "eval")) {
             out_num(evaluate(&g_pos));
             out_str("\n");
+            continue;
+        }
+#endif
+#ifdef T1N1_TUNE
+        if (match_word(cmd, "setoption")) {
+            cmd_setoption(args);
             continue;
         }
         if (match_word(cmd, "bench")) {

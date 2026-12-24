@@ -109,8 +109,8 @@ const s8 g_eval_w[EVAL_NUM_PARAMS] = { EVAL_INIT };
 int evaluate(const Position *pos)
 {
     int acc[2] = { 0, 0 };
-    int phase = eval_terms(pos, acc);
-    return eval_taper(acc[0], acc[1], phase, pos->side);
+    int gap, phase = eval_terms(pos, acc, &gap);
+    return eval_taper(acc[0], acc[1], phase, gap, pos->side);
 }
 #endif
 
@@ -196,15 +196,14 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
         depth = 0;
     depth += inchk = in_check(pos);
 
+    /* Without a hash move, spend one fewer ply on this poorly ordered node.
+     * The effective depth, excluding the check extension, goes into the TT. */
+    if (depth >= 4 && !l->ttm)
+        depth--;
     best = evaluate(pos);
     if (ply >= MAXPLY)
         return best;
 
-    /* Razoring: captures only, stored as depth 0.  Never against a mate-score
-     * alpha, or a forced mate could not be proven against every defence. */
-    if (depth > 0 && !inchk && alpha < 0x7000
-        && best + P(RAZ_MARGIN) * depth <= alpha)
-        depth = 0;
     if (depth <= 0) {
         if (best >= beta)
             return best;

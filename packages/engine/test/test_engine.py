@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "compress"))
 import cm  # noqa: E402
 from chessref import START_FEN, Position  # noqa: E402
+from replay_game import position as game_position  # noqa: E402
 
 RAW = os.path.join(BUILD, "t1n1-raw")
 PACKED = os.path.join(BUILD, "t1n1")
@@ -527,6 +528,34 @@ class TestSearch(unittest.TestCase):
                     self.assertEqual(code, 0)
                     self.assertEqual(out.splitlines()[-1], "bestmove " + mate)
 
+    def test_quiet_promotion_is_searched_at_quiescence(self):
+        # The opponent can queen just beyond the horizon. Without quiet
+        # promotions in quiescence the engine pushes its own g-pawn instead.
+        cases = (("8/8/8/8/k7/8/p1K3P1/8 w - - 0 1", "c2b2"),
+                 ("8/P1k3p1/8/K7/8/8/8/8 b - - 0 1", "c7b7"))
+        for fen, expected in cases:
+            for binary in BINARIES + [TUNE]:
+                with self.subTest(binary=binary, fen=fen):
+                    out, code = run(binary, f"position fen {fen}\ngo depth 1\nquit\n")
+                    self.assertEqual(code, 0)
+                    self.assertEqual(out.splitlines()[-1], "bestmove " + expected)
+
+    def assert_game_move(self, number, depth, move):
+        script = f"{game_position(number)}\ngo depth {depth}\nquit\n"
+        for binary in BINARIES + [TUNE]:
+            with self.subTest(binary=binary, number=number):
+                out, code = run(binary, script, timeout=60)
+                self.assertEqual(code, 0)
+                self.assertEqual(out.splitlines()[-1], "bestmove " + move)
+
+    def test_rook_stops_passers_on_move_52(self):
+        # In rD4QPKPW, 52...e5 allowed 53.Bd5 and the c-pawn could queen.
+        self.assert_game_move(52, 10, "d8c8")
+
+    def test_game_tactical_position_rejects_bxh4(self):
+        # 11...Bxh4 allows 12.g4! in rD4QPKPW. Ng3 attacks the rook first.
+        self.assert_game_move(11, 15, "f5g3")
+
     def test_mate_in_one(self):
         for fen in ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
                     "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
@@ -583,6 +612,56 @@ class TestSearch(unittest.TestCase):
 
 
 class TestTuneBuild(unittest.TestCase):
+
+    def test_passer_support_and_safe_mobility_counts(self):
+        # Kings on a1 and a8 keep the score multiplier at 1. Raising one
+        # weight in both phases then gives exactly 8 cp per occurrence.
+        cases = [
+            # The defending king is three moves closer to the next square.
+            (9, "k7/8/3P4/8/8/8/8/K7 w - - 0 1", -3),
+            (9, "k7/8/8/8/8/3p4/8/K7 b - - 0 1", -3),
+            (9, "k7/8/8/8/8/3P4/8/K7 w - - 0 1", 0),  # too early
+            (10, "k7/8/8/2PP4/8/8/8/K7 w - - 0 1", 2),  # neighbours
+            (13, "k7/8/8/3P4/2P5/8/8/K7 w - - 0 1", 1),  # diagonal support
+            # A pawn on d7 takes c6 and e6 out of the knight's eight squares.
+            (14, "k7/8/8/8/3N4/8/8/K7 w - - 0 1", 4),
+            (14, "k7/3p4/8/8/3N4/8/8/K7 w - - 0 1", 3),
+        ]
+        for index, fen, expected in cases:
+            with self.subTest(index=index, fen=fen):
+                script = position_cmd(fen) + "\n"
+                for value in (0, 1):
+                    for offset in (0, 270):
+                        script += f"setoption name Eval_{index + offset} value {value}\n"
+                    script += "eval\n"
+                out, code = run(TUNE, script + "quit\n")
+                self.assertEqual(code, 0)
+                before, after = map(int, out.splitlines())
+                self.assertEqual(after - before, 8 * expected)
+
+    def test_debug_and_tune_evaluation_match(self):
+        fens = [fen for fen, _ in PERFT]
+        fens += [
+            "8/8/8/8/k7/8/p1K5/8 w - - 0 1",
+            "8/P1k5/8/K7/8/8/8/8 b - - 0 1",
+            "3r4/8/2BPpkp1/p1P2p1p/P2p1P2/8/4K1P1/8 b - - 0 52",
+            # Connected passers with kings at different distances.
+            "k7/8/2PPP3/3K4/8/8/8/8 w - - 0 1",
+            "8/8/8/8/6k1/6pp/8/K7 b - - 0 1",
+            # Rook and knight mobility near enemy pawn attacks on edge files.
+            "4k3/8/1p4p1/8/R2N3R/8/8/4K3 w - - 0 1",
+            "4k3/8/8/r2n3r/8/1P4P1/8/4K3 b - - 0 1",
+        ]
+        script = "".join(f"position fen {fen}\neval\n" for fen in fens)
+        script += "quit\n"
+        debug, code = run(DEBUG, script)
+        self.assertEqual(code, 0)
+        tune, code = run(TUNE, script)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(debug.splitlines()), len(fens))
+        self.assertEqual(len(tune.splitlines()), len(fens))
+        for fen, asm, c in zip(fens, debug.splitlines(), tune.splitlines()):
+            self.assertEqual(int(asm), int(c), fen)
 
     def test_uci_lists_spin_options(self):
         out, code = run(TUNE, "uci\nquit\n")

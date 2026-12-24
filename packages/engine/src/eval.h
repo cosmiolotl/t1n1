@@ -16,8 +16,8 @@
 #define EVAL_I_TEMPO       6
 #define EVAL_I_BPAIR       7
 #define EVAL_I_KSH1        8
-#define EVAL_I_RSEMI       9
-#define EVAL_I_ROPEN       10
+#define EVAL_I_PASS_KING   9
+#define EVAL_I_PASS_CHAIN  10
 #define EVAL_I_PATK        11
 #define EVAL_I_THREAT      12
 #define EVAL_I_PPROT       13
@@ -57,13 +57,22 @@ static const s8 g_eval_w[EVAL_NUM_PARAMS]
      acc[1] += g_eval_w[(idx) + EVAL_HALF_PARAMS] * (c))
 #endif
 
-static inline int eval_taper(int mg, int eg, int phase, int side)
+/* The score grows as the kings approach, so the winning side brings its king up.
+ * Kings on e1 and e8 are 0x70 apart and leave it unchanged. */
+#define EVAL_GAP_ONE 1024
+
+static inline int eval_scale(int gap)
 {
-    int v = (mg - eg) * phase + eg * 24;
+    return EVAL_GAP_ONE + 0x70 - gap;
+}
+
+static inline int eval_taper(int mg, int eg, int phase, int gap, int side)
+{
+    int v = ((mg - eg) * phase + eg * 24) * eval_scale(gap);
     if (EVAL_STEP == 8)
-        v /= 3;
+        v /= 3 * EVAL_GAP_ONE;
     else
-        v = v * EVAL_STEP / 24;
+        v = v * EVAL_STEP / (24 * EVAL_GAP_ONE);
     return side == WHITE ? v : -v;
 }
 
@@ -92,10 +101,24 @@ static const s8 *const EVAL_DIRS[4] = {
     EVAL_DIRS_N, EVAL_DIRS_B, EVAL_DIRS_R, EVAL_DIRS_Q
 };
 
-static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
+/* King moves to a square on an empty board (Chebyshev distance). */
+static inline int eval_distance(int a, int b)
+{
+    int ranks = __builtin_abs((a >> 4) - (b >> 4));
+    int files = __builtin_abs((a & 7) - (b & 7));
+    return ranks > files ? ranks : files;
+}
+
+/* Returns the phase and sets *gap to the difference of the 0x88 king squares. */
+static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
 {
     const u8 *b = pos->board;
     int phase = 0, bish = 0;
+    int king[2] = { 0, 0 };
+    for (int sq = 0; sq <= 0x77; sq++)
+        if (PIECE_TYPE(b[sq]) == KING)
+            king[(b[sq] & BLACK) != 0] = sq;
+    *gap = __builtin_abs(king[0] - king[1]);
 
     for (int sq = 0x77; sq >= 0; sq--) {
         u8 pc = b[sq];
@@ -118,7 +141,8 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
         EVAL_ADD(eval_square(t, rank, f), c);
 
         if (t == 0) {
-            if (eval_patk(b, sq, -step, own_p))
+            int neighbours = eval_row3(b, sq, own_p) - 1;
+            if (neighbours || eval_patk(b, sq, -step, own_p))
                 EVAL_ADD(EVAL_I_PPROT, c);
             int passed = 1;
             for (int s = sq + step; !(s & 0x88); s += step) {
@@ -131,6 +155,14 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
                 EVAL_ADD(EVAL_I_PASS + rank - 1, c);
                 if (!b[sq + step])
                     EVAL_ADD(EVAL_I_PASS_FREE + rank - 1, c);
+                /* From the fourth rank, compare how quickly each king can
+                 * reach the square in front of the passer. */
+                if (rank >= 3) {
+                    int own = eval_distance(king[is_b], sq + step);
+                    int opp = eval_distance(king[!is_b], sq + step);
+                    EVAL_ADD(EVAL_I_PASS_KING, c * (opp - own));
+                    EVAL_ADD(EVAL_I_PASS_CHAIN, c * neighbours);
+                }
             }
         } else if (t == 1) {
             int s1 = sq + step;
@@ -147,19 +179,6 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
             if (eval_patk(b, sq, step, opp_p))
                 EVAL_ADD(EVAL_I_PATK, c);
 
-            if (t == 4) {
-                int has_own = 0, has_opp = 0;
-                for (int s = f + 16; s < 0x70; s += 16) {
-                    if (b[s] == own_p) { has_own = 1; break; }
-                    if (b[s] == opp_p) has_opp = 1;
-                }
-                if (!has_own) {
-                    EVAL_ADD(EVAL_I_RSEMI, c);
-                    if (!has_opp)
-                        EVAL_ADD(EVAL_I_ROPEN, c);
-                }
-            }
-
             int mob = 0;
             const s8 *ds = EVAL_DIRS[t - 2];
             for (int k = 0; ds[k]; k++) {
@@ -171,7 +190,7 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
                     u8 q = b[s];
                     if (q & own_col)
                         break;
-                    mob++;
+                    mob += !eval_patk(b, s, step, opp_p);
                     if (q) {
                         if ((q & 7) > tp)
                             EVAL_ADD(EVAL_I_THREAT, c);
@@ -181,7 +200,8 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc)
                         break;
                 }
             }
-            int m = mob >> (t == 5 ? 2 : 1);
+            /* Round to pairs of safe squares, or groups of four for queens. */
+            int m = t == 5 ? (mob + 2) / 4 : (mob + 1) / 2;
             if (m)
                 EVAL_ADD(EVAL_I_MOB + (t - 2), c * m);
         }
