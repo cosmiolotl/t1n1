@@ -1,5 +1,6 @@
 .env
 packages/engine/build/
+packages/lichess/build/
 dist/
 
 node_modules/

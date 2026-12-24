@@ -4,7 +4,7 @@ lichess:
   url: https://lichess.org
 
 engine:
-  path: ../../engine/build/t1n1 
+  path: ../../lichess/build/t1n1-lichess
   args: []
 
 challenges:

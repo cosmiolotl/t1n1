@@ -31,17 +31,26 @@ typedef struct {
     u8 from, to, promo, pad;
 } Move;
 
+/* sc = ordering score, 0 once searched */
+typedef struct {
+    Position p;
+    Move m;
+    u16 sc;
+} Child;
+
+/* Reads 128 bytes from pos: 6 past its end. */
+Child *gen_moves(const Position *pos, Child *list, int caps_only);
+
+int attacked(const Position *pos);
+
 typedef int (*MoveCb)(Position *pos, Move m, void *ctx);
 
 int gen_legal(Position *pos, MoveCb cb, void *ctx);
 
-/* In quiescence generate captures and promotions. Reset after gen_legal(). */
-extern u8 g_caps_only;
-
 static inline int in_check(Position *pos)
 {
     pos->side ^= COLOR_MASK;
-    int chk = gen_legal(pos, 0, 0);
+    int chk = attacked(pos);
     pos->side ^= COLOR_MASK;
     return chk;
 }

@@ -1,5 +1,4 @@
-// t1n1 ignores `stop` mid-search, so an aborted or overdue search kills the
-// process; the caller starts a fresh one for the next move.
+// t1n1 ignores `stop` mid-search: kill the process, start a new one next move.
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -31,7 +30,7 @@ export class Engine {
     };
     this.proc.on('error', (err) => gone(`failed: ${err.message}`));
     this.proc.on('exit', (code, signal) => gone(`exited (${signal ?? `code ${code}`})`));
-    this.proc.stdin.on('error', () => {}); // EPIPE after a crash is reported via 'exit'
+    this.proc.stdin.on('error', () => {}); // EPIPE after a crash: 'exit' reports it
     readline.createInterface({ input: this.proc.stdout }).on('line', (line) => this.#onLine(line.trim()));
     try {
       await this.#ask('uci', 'uciok', timeoutMs);

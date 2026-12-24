@@ -748,6 +748,66 @@ class TestTuneBuild(unittest.TestCase):
                                  bestmove(RAW, fen, moves))
 
 
+class TestShippedFromStart(unittest.TestCase):
+    """The shipped binaries only know `position startpos`."""
+
+    def test_fen_means_startpos(self):
+        for b in BINARIES:
+            with self.subTest(binary=b):
+                self.assertEqual(bestmove(b, "7k/8/8/8/8/8/8/K7 w - - 0 1"), bestmove(b))
+
+    def test_replay_stops_at_an_illegal_move(self):
+        # The bishop on b5 pins the knight on c6 to the king.
+        pinned = ["e2e4", "d7d6", "f1b5", "b8c6", "a2a3", "c6e5"]
+        lines = [(["e2e4", "e2e4"], 1), (["e2e5"], 0), (["e2e4", "e7e5", "e1g1"], 2),
+                 (["e2e4", "f7f6", "d1h5", "a7a6"], 3), (pinned, 5)]
+        for moves, legal in lines:
+            self.assertEqual(reference(None, moves)[1], legal, moves)
+            for b in BINARIES:
+                with self.subTest(binary=b, moves=moves):
+                    self.assertEqual(bestmove(b, None, moves), bestmove(b, None, moves[:legal]))
+
+    def test_replays_every_kind_of_move(self):
+        lines = [
+            "e2e4 e7e5 g1f3 g8f6 f1c4 f8c5 e1g1 e8g8",
+            "d2d4 d7d5 b1c3 b8c6 c1f4 c8f5 d1d2 d8d7 e1c1 e8c8",
+            "e2e4 a7a6 e4e5 d7d5 e5d6 a6a5 d6c7 a5a4 c7b8q",
+            "e2e4 a7a6 e4e5 d7d5 e5d6 a6a5 d6c7 a5a4 c7d8n",
+            "a2a3 h7h5 a3a4 h5h4 g2g4 h4g3 a4a5 g3h2 a5a6 h2g1r",
+        ]
+        for line in lines:
+            moves = line.split()
+            pos, applied = reference(None, moves)
+            self.assertEqual(applied, len(moves), line)
+            for b in BINARIES:
+                with self.subTest(binary=b, line=line):
+                    move = bestmove(b, None, moves)
+                    self.assertIn(move, pos.legal_moves())
+                    self.assertEqual(move, bestmove(TUNE, None, moves))
+
+    def test_search_agrees_with_tune_build(self):
+        # One process each, so the tables carry over between searches too.
+        rng = random.Random(19)
+        script = "ucinewgame\n"
+        for _ in range(40):
+            pos, moves = Position(), []
+            for _ in range(rng.randrange(2, 90)):
+                legal = pos.legal_moves()
+                if not legal:
+                    break
+                moves.append(rng.choice(legal))
+                pos = pos.play(moves[-1])
+            script += f"{position_cmd(None, moves)}\ngo depth 7\n"
+        outs = []
+        for b in BINARIES + [TUNE]:
+            out, code = run(b, script + "quit\n", timeout=60)
+            self.assertEqual(code, 0)
+            outs.append([l for l in out.splitlines() if l.startswith("bestmove ")])
+        self.assertEqual(len(outs[0]), 40)
+        self.assertEqual(outs[0], outs[1])
+        self.assertEqual(outs[0], outs[2])
+
+
 HOST_MAIN = r"""
 #include <stdio.h>
 #include "engine.h"

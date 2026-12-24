@@ -1,5 +1,3 @@
-/* Elf64_Ehdr + one PT_LOAD Elf64_Phdr mapping the whole file RWX.  The image
- * is linked at its base, so label differences are file offsets. */
 .macro ELF_HEADER entry, file_end, mem_end
 __elf_base:
     .byte   0x7f, 'E', 'L', 'F'

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadConfig, parseConfig } from '../src/config.mjs';
-import { evaluateChallenge, sideToMove, computeGoParams, isStandardFen } from '../src/policy.mjs';
+import { evaluateChallenge, sideToMove, computeGoParams, isStandardFen, uciMoves } from '../src/policy.mjs';
 import { Engine, UciError } from '../src/uci.mjs';
 import { LichessBot } from '../src/bot.mjs';
 
@@ -557,6 +557,174 @@ describe('LichessBot end-to-end with real t1n1 binary', () => {
       assert.equal(game.moves.length, 1);
       assert.equal(bot.ctrl, null, 'bot stopped after the game');
     } finally {
+      await mock.close();
+    }
+  });
+});
+
+describe('custom start positions with the patched t1n1', () => {
+  const LICHESS_BIN = path.join(PKG, 'build', 't1n1-lichess');
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  // Black's only move is e8f7; castling then gives check on the f-file.
+  const FORCED = '1R2k3/8/3P4/8/8/7B/8/4K2R b K - 0 1';
+
+  test('isStandardFen accepts playable positions and rejects malformed or unsafe ones', () => {
+    const accepted = [
+      START,
+      FORCED,
+      '4k3/8/8/8/8/8/8/4K3 w - -',
+      'rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3',
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+      'rnbqkbnr/pppppppp/8/8/8/8/QQQQQQQQ/RNBQKBNR w kq - 0 1',
+    ];
+    for (const fen of accepted) assert.equal(isStandardFen(fen), true, fen);
+
+    const rejected = {
+      'missing fields': '4k3/8/8/8/8/8/8/4K3 w',
+      'injected command': `${START}\nquit`,
+      'seven ranks': '4k3/8/8/8/8/8/4K3 w - - 0 1',
+      'short rank': '4k3/7/8/8/8/8/8/4K3 w - - 0 1',
+      'long rank': '4k3/8/8/44p/8/8/8/4K3 w - - 0 1',
+      'no black king': '8/8/8/8/8/8/8/4K3 w - - 0 1',
+      'two white kings': '4k3/8/8/8/8/8/8/K3K3 w - - 0 1',
+      'pawn on rank 8': '4k2P/8/8/8/8/8/8/4K3 w - - 0 1',
+      'castling without a rook': '4k3/8/8/8/8/8/8/4K3 w K - 0 1',
+      'castling with a displaced king': '4k3/8/8/8/8/8/8/R2K3R w KQ - 0 1',
+      'en passant without a pawn': '4k3/8/8/8/8/8/8/4K3 w - d6 0 1',
+      'en passant for the wrong side': 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e3 0 1',
+      'nine pawns': '4k3/8/8/8/8/P7/PPPPPPPP/4K3 w - - 0 1',
+      '258 moves': 'QQQQQK1k/p4Qpp/Q5QQ/p1Q4Q/Q6Q/p1Q4Q/Q6Q/1QQQQQQQ w - - 0 1',
+    };
+    for (const [why, fen] of Object.entries(rejected)) assert.equal(isStandardFen(fen), false, why);
+  });
+
+  test('uciMoves rewrites only castling', () => {
+    const both = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    assert.deepEqual(uciMoves(both, ['e1h1', 'e8a8']), ['e1g1', 'e8c8']);
+    assert.deepEqual(uciMoves(both, ['e1a1', 'e8h8']), ['e1c1', 'e8g8']);
+    assert.deepEqual(uciMoves(both, ['e1g1', 'e8c8', 'f1e1', 'h8g8', 'e1a1']), ['e1g1', 'e8c8', 'f1e1', 'h8g8', 'e1a1']);
+    assert.deepEqual(uciMoves('4k3/8/8/8/8/8/K7/4R3 w - - 0 1', ['e1h1']), ['e1h1']);
+    assert.deepEqual(uciMoves('startpos', ['e2e4', 'e7e5']), ['e2e4', 'e7e5']);
+  });
+
+  test('T1N1_ENGINE overrides the configured engine', () => {
+    const cfg = parseConfig(fs.readFileSync(EXAMPLE, 'utf8'), PKG, { T1N1_ENGINE: '/tmp/engine' });
+    assert.equal(cfg.engine.path, '/tmp/engine');
+  });
+
+  test('the packed engine plays from a FEN, and the initial FEN equals startpos', async () => {
+    const eng = await new Engine(LICHESS_BIN).start();
+    const best = async (fen, moves = []) => {
+      eng.send('ucinewgame');
+      eng.position(fen, moves);
+      return (await eng.go({ depth: 7 })).move;
+    };
+    try {
+      assert.equal(await best(FORCED), 'e8f7');
+      for (const moves of [[], ['e2e4'], ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'f8c5', 'e1g1']]) {
+        assert.equal(await best(START, moves), await best('startpos', moves));
+      }
+    } finally {
+      await eng.quit();
+    }
+  });
+
+  test('the engine answers in time when many queens can capture each other', async () => {
+    const eng = await new Engine(LICHESS_BIN).start();
+    const fen = '2Kbn1N1/P1P3N1/q1P1r2r/Qn1N2B1/1B1rPq2/R2R2bq/1qRqrqP1/2Q2q1k w - - 0 1';
+    try {
+      eng.position(fen, []);
+      const { move } = await eng.go({ movetime: 100, timeoutMs: 5_000 });
+      assert.match(move, /^[a-h][1-8][a-h][1-8][qrbn]?$/);
+    } finally {
+      eng.kill();
+    }
+  });
+
+  test('declines fromPosition when the engine ignores FENs', async () => {
+    const mock = await createMockLichess();
+    try {
+      const bot = new LichessBot(testConfig(mock.baseUrl, (c) => (c.engine.path = ENGINE_BIN)), quiet);
+      await bot.verify();
+      assert.deepEqual(bot.config.challenges.variants, ['standard']);
+      const patched = new LichessBot(testConfig(mock.baseUrl, (c) => (c.engine.path = LICHESS_BIN)), quiet);
+      await patched.verify();
+      assert.deepEqual(patched.config.challenges.variants, ['standard', 'fromPosition']);
+    } finally {
+      await mock.close();
+    }
+  });
+
+  test('plays a fromPosition game as Black, through castling, and describes itself truthfully', async () => {
+    const mock = await createMockLichess();
+    const bot = new LichessBot(
+      testConfig(mock.baseUrl, (c) => {
+        c.engine.path = LICHESS_BIN;
+        c.time.fixedMoveMs = 40;
+      }),
+      quiet,
+    );
+    const challenge = (id, initialFen) => ({
+      type: 'challenge',
+      challenge: {
+        id,
+        challenger: { id: 'human1', name: 'Human1' },
+        destUser: { id: 't1n1', name: 'T1N1', title: 'BOT' },
+        variant: { key: 'fromPosition' },
+        initialFen,
+        rated: false,
+        speed: 'blitz',
+        timeControl: { type: 'clock', limit: 180, increment: 0 },
+      },
+    });
+    const gameFull = (id, initialFen) => ({
+      type: 'gameFull',
+      id,
+      variant: { key: 'fromPosition' },
+      speed: 'blitz',
+      rated: false,
+      white: { id: 'human1', name: 'Human1' },
+      black: { id: 't1n1', name: 'T1N1', title: 'BOT' },
+      initialFen,
+      state,
+    });
+    const state = { type: 'gameState', moves: '', wtime: 180_000, btime: 180_000, winc: 0, binc: 0, status: 'started' };
+
+    const loopPromise = bot.start();
+    try {
+      await waitFor(() => mock.eventStreamCount === 1, { what: 'event stream open' });
+      mock.pushEvent(challenge('too_many', 'QQQQQK1k/p4Qpp/Q5QQ/p1Q4Q/Q6Q/p1Q4Q/Q6Q/1QQQQQQQ w - - 0 1'));
+      await waitFor(() => mock.declinedChallenges.length === 1, { what: 'unsafe position declined' });
+      assert.deepEqual(mock.declinedChallenges[0], { id: 'too_many', reason: 'variant' });
+
+      mock.pushEvent(challenge('fen_game', FORCED));
+      await waitFor(() => mock.acceptedChallenges.includes('fen_game'), { what: 'fromPosition accept' });
+      mock.pushEvent({ type: 'gameStart', game: { gameId: 'fen_game' } });
+      mock.pushGameEvent('fen_game', gameFull('fen_game', FORCED));
+      await waitFor(() => mock.moves.length === 1, { what: 'first move as Black' });
+      assert.equal(mock.moves[0].move, 'e8f7');
+
+      mock.pushGameEvent('fen_game', { ...state, moves: 'e8f7' });
+      mock.pushGameEvent('fen_game', { ...state, moves: 'e8f7 e1h1' });
+      await waitFor(() => mock.moves.length === 2, { what: 'reply to castling' });
+      assert.match(mock.moves[1].move, /^f7g[67]$/, 'the only legal replies to the castling check');
+
+      mock.pushGameEvent('fen_game', { type: 'chatLine', room: 'player', username: 'Human1', text: '!info' });
+      const info = await waitFor(() => mock.chats.find((c) => /QR code/.test(c.text)), { what: '!info chat' });
+      assert.match(info.text, new RegExp(`larger: ${fs.statSync(LICHESS_BIN).size.toLocaleString('en-US')} bytes`));
+      assert.ok(info.text.length <= 140, 'Lichess cuts chat lines at 140 characters');
+
+      mock.pushGameEvent('fen_game', { ...state, moves: 'e8f7 e1h1', status: 'resign', winner: 'white' });
+      await waitFor(() => bot.games.size === 0, { what: 'fen_game cleanup' });
+
+      const abandoned = new Promise((resolve) => bot.once('gameClosed', resolve));
+      mock.pushEvent({ type: 'gameStart', game: { gameId: 'bad_fen' } });
+      mock.pushGameEvent('bad_fen', gameFull('bad_fen', '4k3/8/8 b'));
+      assert.equal((await abandoned).id, 'bad_fen');
+      assert.equal(mock.moves.length, 2);
+    } finally {
+      await bot.stop();
+      await loopPromise.catch(() => {});
       await mock.close();
     }
   });

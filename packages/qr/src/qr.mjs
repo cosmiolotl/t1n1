@@ -21,7 +21,7 @@ const fmt = (n) => n.toLocaleString('en-US');
 function encode(bytes) {
   for (const ec of ['H', 'Q', 'M', 'L']) {
     try {
-      // A Uint8Array segment keeps qrcode from UTF-8 re-encoding octets 0x80..0xFF.
+      // Uint8Array: qrcode UTF-8 encodes strings, corrupting octets 0x80..0xFF.
       const qr = QRCode.create([{ data: new Uint8Array(bytes), mode: 'byte' }], { errorCorrectionLevel: ec });
       return { ec, version: qr.version, size: qr.modules.size, dark: (r, c) => qr.modules.get(r, c) === 1 };
     } catch (err) {

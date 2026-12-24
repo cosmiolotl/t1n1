@@ -1,5 +1,4 @@
-/* The assembly already contains the ELF header: only resolve addresses at
- * IMAGE_BASE and write the bytes out verbatim. */
+/* The assembly contains the ELF header: emit the bytes verbatim. */
 OUTPUT_FORMAT(binary)
 
 SECTIONS

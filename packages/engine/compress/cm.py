@@ -1,45 +1,13 @@
 """
-Crinkler-style context mixing: on ~3 KB of x86 code it beats LZ77 by 10-15 %
-with a ~200-byte decoder.  compress/stub.S implements decompress() step for
-step, so everything is integer arithmetic.
+Context mixing and a 32-bit LZMA-style range coder, integer only.
+stub.S mirrors decompress().
 
-Model
-=====
-Each model k has a `mask` (which of the previous 8 bytes form its context:
-bit j set = include the byte j+1 positions back) and a `weight` (a shift).
-
-For every bit, with c = the bits of the current byte decoded so far plus a
-leading 1 (1..255):
-
-    h = mask << 8
-    for j in 0..7 while (mask >> j) != 0:
-        if mask bit j:  h = ((h ^ prev_byte[j+1]) * HASH_MUL) mod 2^32
-    h    = ((h ^ c) * HASH_MUL) mod 2^32
-    slot = h >> (32 - TABLE_BITS)        # one shared table of (n0, n1) bytes
-
-    n0, n1 = table[slot]                  # how often 0 / 1 followed this context
-    shift  = weight + (1 if n0 == 0 or n1 == 0 else 0)   # "deterministic" boost
-    s0 += n0 << shift ; s1 += n1 << shift                 # s0 = s1 = PRIOR initially
-
-    P(bit = 1) = s1 / (s0 + s1)
-
-After the bit y is known, every model's counter is updated:
-
-    n_y     = min(n_y + 1, 255)
-    n_(1-y) = (n_(1-y) + 1) // 2        (halve, rounding up)
-
-Range coder (LZMA-style, 32-bit, MSB-first bytes)
-=================================================
-Decoder state: range, code (code < range).  Per bit:
-
-    while range < 2^24:  range <<= 8 ; code = code << 8 | next_byte
-    bound = range * s1 // (s0 + s1)               # x86: mul + div
-    if code < bound:  bit = 1 ; range = bound
-    else:             bit = 0 ; code -= bound ; range -= bound
-
-The decoder starts with range = 1, code = 0.  Bytes past the end of the
-stream read as zero (the kernel zero-fills the rest of the page), so the
-encoder flushes the shortest value it can and drops trailing zero bytes.
+context: the bytes at the positions set in mask (bit j = j + 1 back) and the
+         bits decoded so far, hashed into one shared table of (n0, n1)
+mix:     s_b = PRIOR + sum(n_b << weight), weight + 1 if n0 or n1 is 0
+         P(1) = s1 / (s0 + s1)
+update:  hit = (hit + 1) mod 256, miss = (miss + 1) // 2
+stream:  trailing zero bytes are dropped: the kernel zero-fills the page
 """
 
 HASH_MUL = 0x9E3779B1
@@ -54,8 +22,6 @@ DEFAULT_MODELS = [
 
 
 def delta_weights(data, offset, size, *, inverse=False):
-    # The first weight is its own delta, so the decoder needs no context
-    # outside the table.
     if offset < 0 or size <= 0 or offset + size > len(data):
         raise ValueError("weight table outside payload")
     out = bytearray(data)
@@ -66,7 +32,7 @@ def delta_weights(data, offset, size, *, inverse=False):
 
 def _byte_hashes(data, models):
     n = len(data)
-    padded = bytes(8) + bytes(data)          # bytes before the start read as 0
+    padded = bytes(8) + bytes(data)
     out = []
     for i in range(n):
         row = []
@@ -108,18 +74,16 @@ class _Model:
 
     def update(self, slots, bit):
         hit, miss = (self.n1, self.n0) if bit else (self.n0, self.n1)
-        for slot in reversed(slots):     # the stub pops slots in reverse
-            v = hit.get(slot, 0)
-            hit[slot] = 255 if v == 255 else v + 1
+        for slot in reversed(slots):  # the stub pops slots in reverse
+            hit[slot] = (hit.get(slot, 0) + 1) & 255
             v = miss.get(slot, 0)
             if v > 1:
                 miss[slot] = (v + 1) >> 1
 
 
 class _RangeEncoder:
-    # The decoder starts at range = 1, so its first normalisations load three
-    # bytes and leave range = 2^24.  Starting here at 2^24 makes the bytes
-    # above always 0, so they need not be emitted.
+    # The decoder starts at range = 1 and reaches 2^24 after three bytes.
+    # Starting at 2^24 makes the leading bytes 0: not emitted.
 
     def __init__(self):
         self.low = 0
@@ -154,8 +118,7 @@ class _RangeEncoder:
         self.low = (self.low & 0x00FFFFFF) << 8
 
     def finish(self):
-        # Any value in [low, low + range) identifies the stream; pick the one
-        # with the most trailing zero bits (bytes past the end read as 0).
+        # Value in [low, low + range) with the most trailing zeros: dropped below.
         for k in (32, 24, 16, 8, 0):
             v = -(-self.low >> k) << k
             if v < self.low + self.range:
@@ -163,8 +126,7 @@ class _RangeEncoder:
         self.low = v
         for _ in range(5):
             self._shift_low()
-        # Drop the two virtual leading bytes: the initial cache and low's top
-        # byte (all values stay below 2^24 of the initial scale).
+        # Virtual leading bytes: the initial cache and low's top byte.
         assert self.out[:2] == b"\0\0", "virtual leading bytes must be 0"
         out = self.out[2:]
         while out and out[-1] == 0:
@@ -192,7 +154,6 @@ def compress(data, models=DEFAULT_MODELS):
 
 
 def decompress(stream, n, models=DEFAULT_MODELS):
-    """A line-by-line model of compress/stub.S."""
     model = _Model(models)
     pos = 0
     out = bytearray()
@@ -227,8 +188,7 @@ def decompress(stream, n, models=DEFAULT_MODELS):
 
 
 def _mask_stats(data, mask):
-    # Exact contexts instead of hashing: ignoring collisions is fast and
-    # very close.
+    # Exact contexts instead of hashes: faster, ignores collisions.
     n0s, n1s = [], []
     t0, t1 = {}, {}
     for i, byte in enumerate(data):
@@ -303,7 +263,7 @@ def search(data, max_models=12, weights=range(0, 7), log=print):
                                [x + y for x, y in zip(S1, a1)])
                 if cand is None or c < cand[0]:
                     cand = (c, m, w)
-        # Each model costs 2 header bytes (16 bits); require a real gain.
+        # 16 bits of header per model + 8 of margin
         if cand is None or cand[0] > best - 24:
             break
         best = cand[0]

@@ -2,13 +2,14 @@ import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { LichessClient } from './client.mjs';
-import { computeGoParams, evaluateChallenge, isActive, parseMoves, sideToMove } from './policy.mjs';
+import { computeGoParams, evaluateChallenge, isActive, isStandardFen, parseMoves, sideToMove, uciMoves } from './policy.mjs';
 import { Engine } from './uci.mjs';
 
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 60_000;
 const ACCEPT_TIMEOUT_MS = 30_000;
 const FATAL_STATUS = new Set([400, 401, 403, 404]);
+const QR_LIMIT = 2953;
 
 const defaultLog = (level, msg) => console.log(`${new Date().toISOString().slice(11, 19)} ${level.padEnd(5)} ${msg}`);
 
@@ -77,6 +78,10 @@ class Game {
       const opp = this.color === 'white' ? evt.black : evt.white;
       this.opponent = opp?.name ?? (opp?.aiLevel ? `Stockfish level ${opp.aiLevel}` : 'opponent');
       this.initialFen = evt.initialFen ?? 'startpos';
+      if (this.initialFen !== 'startpos' && !isStandardFen(this.initialFen)) {
+        this.log('ERROR', 'unsupported start position');
+        return this.stop();
+      }
       this.speed = evt.speed;
       this.log('INFO', `playing ${this.color} vs ${this.opponent} (${evt.variant?.key}, ${evt.speed}, ${evt.rated ? 'rated' : 'casual'})`);
       if (parseMoves(evt.state.moves).length < 2 && isActive(evt.state.status)) this.say('greeting', 'player');
@@ -102,12 +107,12 @@ class Game {
     if (sideToMove(this.initialFen, ply) !== this.color || ply === this.lastPly) return;
     this.lastPly = ply;
 
-    // Search in the background so the stream keeps delivering aborts, resigns and chat.
+    // Not awaited: the stream must keep delivering aborts and resigns.
     this.search?.abort();
     const search = (this.search = new AbortController());
     this.think(ply, moves, state, search.signal).catch((err) => {
       if (search.signal.aborted || this.ctrl.signal.aborted) return;
-      this.lastPly = -1; // retry on the next state update
+      this.lastPly = -1; // forces a retry on the next state update
       this.log('ERROR', `move ${ply} failed: ${err.message}`);
     });
   }
@@ -118,7 +123,7 @@ class Game {
       this.engine = new Engine(config.engine.path, config.engine.args);
       await this.engine.start();
     }
-    this.engine.position(this.initialFen, moves);
+    this.engine.position(this.initialFen, uciMoves(this.initialFen, moves));
     const limits = computeGoParams({ color: this.color, ply, state, speed: this.speed, config });
     const { move, ms } = await this.engine.go(limits, signal);
     if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move)) return this.log('WARN', `engine returned "${move}" at ply ${ply}`);
@@ -134,7 +139,9 @@ class Game {
       goodbye: chat.goodbye,
       info:
         chat.info &&
-        `T1N1 is a x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`,
+        (this.bot.engineBytes <= QR_LIMIT
+          ? `T1N1 is a x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`
+          : `T1N1 is a x86-64 UCI chess engine made to fit in a QR code (<= 2,953 bytes). This Lichess build is larger: ${bytes} bytes.`),
     }[kind];
     if (!text || this.said.has(kind)) return;
     this.said.add(kind);
@@ -170,11 +177,19 @@ export class LichessBot extends EventEmitter {
   }
 
   async verify({ upgrade = false } = {}) {
-    const { engine, lichess } = this.config;
+    const { engine, lichess, challenges } = this.config;
     this.engineBytes = statSync(engine.path).size;
     const probe = new Engine(engine.path, engine.args);
     try {
       await probe.start();
+      if (challenges.variants.includes('fromPosition')) {
+        // The shipped t1n1 ignores the FEN and plays from the initial position, where h1 cannot move.
+        probe.position('k7/8/8/8/8/8/8/7K w - - 0 1', []);
+        if (!(await probe.go({ depth: 1 })).move.startsWith('h1')) {
+          this.log('WARN', `${engine.path} cannot read a FEN: declining fromPosition`);
+          challenges.variants = challenges.variants.filter((v) => v !== 'fromPosition');
+        }
+      }
     } catch (err) {
       throw new Error(`engine ${engine.path} failed to start: ${err.message}`);
     } finally {
@@ -282,7 +297,7 @@ export class LichessBot extends EventEmitter {
     });
     try {
       await Promise.race([connected, running]);
-      // Lichess returns the challenge object itself; older responses wrapped it as { challenge }.
+      // Older Lichess responses wrap the object as { challenge }.
       const res = await this.client.challenge(user, { rated, clockLimit, clockIncrement, color });
       const id = res.challenge?.id ?? res.id;
       if (!id) throw new Error(`unexpected challenge response: ${JSON.stringify(res).slice(0, 200)}`);

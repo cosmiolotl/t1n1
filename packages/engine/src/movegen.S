@@ -1,6 +1,6 @@
     .intel_syntax noprefix
 
-    .equ POS_SIDE,   0x78
+    .equ POS_SIDE,   0x78           /* struct Position */
     .equ POS_EP,     0x79
     .equ NO_SQUARE,  0x88
     .equ COLOR_MASK, 24
@@ -8,286 +8,273 @@
     .equ KING,       3
     .equ KNIGHT,     4
     .equ QUEEN,      7
+    .equ CH_MOVE,    122            /* struct Child */
+    .equ CH_SC,      126
 
-    .section .text.gen_legal,"ax",@progbits
-    .globl gen_legal
-    .type  gen_legal,@function
-
-gen_legal:
+/* Writes each pseudo-legal move as a whole child position: no make/unmake.
+ * The caller tests legality with attacked(child).  edx = 1: captures and promotions only. */
+    .section .text.gen_moves,"ax",@progbits
+    .globl gen_moves
+    .type  gen_moves,@function
+gen_moves:
     push    rbx
     push    rbp
     push    rdx
     mov     rbx, rdi
-    mov     rbp, rsi
-    xor     edi, edi
+    mov     rdi, rsi
+    xor     ebp, ebp
 
-sq_loop:
-    movzx   eax, byte ptr [rbx + rdi]
+.Lg_sq:
+    movzx   eax, byte ptr [rbx + rbp]
     test    al, [rbx + POS_SIDE]
-    jz      next_sq
+    jz      .Lg_next
     and     al, 7
     mov     cl, al
     movzx   esi, byte ptr [O - 1 + rax]
     add     esi, offset D
-    jmp     dir_loop
-
-next_sq:
-    add     edi, 9                  /* (f + 9) & ~8 skips mailbox gaps */
-    and     edi, -9
-    cmp     edi, 0x78
-    jb      sq_loop
-    xor     eax, eax
-    jmp     epilogue
-
-try_castle:
-    mov     al, [rbx + rdi]
-    test    al, UNMOVED
-    jz      dir_loop
-    xor     al, 5                   /* KING | UNMOVED ^ 5 = ROOK | UNMOVED */
-    mov     ch, al
-    mov     eax, edx
-    movsx   r9d, byte ptr [rsi - 1]
-castle_scan:
-    add     eax, r9d
-    test    al, 0x88
-    jnz     dir_loop
-    cmp     byte ptr [rbx + rax], 0
-    jz      castle_scan
-    cmp     [rbx + rax], ch
-    jne     dir_loop
-    mov     r8d, edx
-    jmp     step_loop
-
-dir_loop:
+.Lg_dir:
     lodsb
+    movsx   r8d, al
+    mov     edx, ebp
+    xor     r9d, r9d
     test    al, al
-    jz      next_sq
-    mov     edx, edi
-    mov     r8d, edi
-
-step_loop:
-    movsx   eax, byte ptr [rsi - 1]
-    add     edx, eax
-    test    dl, 0x88
-    jnz     dir_loop
-
-    mov     eax, edx
-    mov     ch, [rbx + rax]
-    cmp     cl, KING
-    jae     check_own
-
-    test    byte ptr [rsi - 1], 1   /* odd step = diagonal */
-    jnz     pawn_cap
-    test    ch, ch
-    jnz     dir_loop
-    jmp     cap_ok
-
-pawn_cap:
-    cmp     al, [rbx + POS_EP]
-    jne     ep_done
-    xor     al, 16                  /* en passant victim */
-    mov     ch, [rbx + rax]
-ep_done:
-    test    ch, ch
-    jz      dir_loop
-
-check_own:
-    test    ch, [rbx + POS_SIDE]
-    jnz     dir_loop
-
-cap_ok:
-    test    rbp, rbp
-    jz      atk_check
-    /* Quiet promotions join captures in quiescence. */
-    cmp     ch, byte ptr [g_caps_only]
-    jae     1f
-    cmp     cl, KING
-    jae     after_move
-    sub     al, 16
-    cmp     al, 96
-    jb      after_move
-    mov     eax, edx
-1:  call    do_legal
-    jc      ret_one
-    jmp     after_move
-
-atk_check:
-    mov     al, ch
-    and     al, 7
-    cmp     al, KING
-    je      ret_one
-
-after_move:
-    test    ch, ch
-    jnz     dir_loop
-    cmp     cl, KNIGHT
-    ja      step_loop
-    movsx   eax, byte ptr [rsi - 1]
-    add     eax, edi
-    cmp     eax, edx                /* only 1st step may extend */
-    jne     dir_loop
-    cmp     cl, KING
-    jae     try_castle
-    test    byte ptr [rsi - 1], 1
-    jnz     dir_loop
-    lea     eax, [rdi - 32]         /* start rank (2 or 7)? */
-    cmp     al, 64
-    jae     step_loop
-    jmp     dir_loop
-
-ret_one:
-    push    1
-    pop     rax
-epilogue:
+    jnz     .Lg_step
+.Lg_next:
+    add     ebp, 9                  /* (sq + 9) & ~8 skips the 0x88 gap */
+    and     ebp, -9
+    cmp     ebp, 0x78
+    jb      .Lg_sq
+    xchg    rax, rdi
     pop     rdx
     pop     rbp
     pop     rbx
     ret
 
-/* Returns CF = 1 to stop generating. */
-do_legal:
-    /* 7 pushes + retaddr = 64B keeps rsp 16-byte aligned.  Frame: [rsp] =
-     * old_ep, pc, pr bytes; [rsp+8] = tp, cap; then r, q, t, p, f; [rsp+64] = ctx. */
-    push    rdi
-    push    rsi
-    push    rdx
-    push    r8
-    push    rax
-    push    rcx
-    mov     byte ptr [rbx + rax], 0
-    mov     ah, [rbx + rdi]
-    mov     al, [rbx + POS_EP]
-    push    rax
+.Lg_castle:
+    mov     ch, [rbx + rbp]
+    test    ch, UNMOVED
+    jz      .Lg_dir
+    xor     ch, 5                   /* KING ^ 5 = ROOK, UNMOVED kept */
+    mov     eax, edx
+1:  add     eax, r8d
+    test    al, 0x88
+    jnz     .Lg_dir
+    cmp     byte ptr [rbx + rax], 0
+    jz      1b
+    cmp     [rbx + rax], ch
+    jne     .Lg_dir
+    mov     r9d, edx
+    mov     r11d, eax
 
-    /* Update ep BEFORE king-capture test so stale ep can never false-match */
-    mov     al, NO_SQUARE
-    cmp     cl, KING
-    jae     set_ep
-    movsx   ecx, byte ptr [rsi - 1]
-    add     ecx, edi
-    cmp     ecx, edx
-    je      set_ep
-    mov     al, cl
-set_ep:
-    mov     [rbx + POS_EP], al
-
-    mov     cl, ah
-    xor     [rbx + r8], cl
-    mov     al, cl
-    and     al, 31
-    mov     [rbx + rdx], al
-    xor     byte ptr [rbx + POS_SIDE], COLOR_MASK
-
-    mov     rdi, rbx
-    xor     esi, esi
-    call    gen_legal
+.Lg_step:
+    add     edx, r8d
+    test    dl, 0x88
+    jnz     .Lg_dir
+    mov     eax, edx
+    mov     ch, [rbx + rdx]
     xor     r10d, r10d
-    test    eax, eax
-    jnz     undo_move
-
-    call    toggle_castle
-
-    /* Promotion iff tp < KING && (u8)(t - 16) >= 96. */
-    xor     eax, eax
-    cmp     byte ptr [rsp + 8], KING
-    jae     promo_loop
-    mov     dl, [rsp + 32]
-    sub     dl, 16
-    cmp     dl, 96
-    jb      promo_loop
-    mov     al, QUEEN
-
-promo_loop:
-    mov     [rsp + 2], al
-    mov     edx, [rsp + 32]
-    test    al, al
-    jz      no_promo_wr
-    and     byte ptr [rbx + rdx], COLOR_MASK
-    or      [rbx + rdx], al
-no_promo_wr:
-    mov     ah, [rsp + 9]
-    shl     eax, 16
-    mov     ah, dl
-    mov     al, [rsp + 48]
-    xchg    eax, esi
-    mov     rdi, rbx
-    mov     rdx, [rsp + 64]
-    call    rbp
-    test    eax, eax
-    xchg    eax, r10d               /* xchg preserves flags */
-    jnz     promo_done
-    movzx   eax, byte ptr [rsp + 2]
-    dec     al
-    cmp     al, KNIGHT
-    jge     promo_loop
-
-promo_done:
-    cmp     r10d, 2
-    jne     no_keep
-    add     rsp, 56
-    stc
-    ret
-
-no_keep:
-    call    toggle_castle
-
-undo_move:
-    pop     rax
-    mov     [rbx + POS_EP], al
-    shr     eax, 8
-    xchg    eax, r9d
-    pop     rcx
-    pop     rax
-    pop     r8
-    pop     rdx
-    pop     rsi
-    pop     rdi
-    xor     byte ptr [rbx + POS_SIDE], COLOR_MASK
-    mov     byte ptr [rbx + rdx], 0
-    xor     [rbx + r8], r9b
-    mov     [rbx + rax], ch
-    test    r10d, r10d              /* clears CF */
-    jnz     ret_carry
-    ret
-ret_carry:
-    stc
-    ret
-
-toggle_castle:
-    mov     edx, [rsp + 32]
-    cmp     edx, [rsp + 56]
-    je      2f
-    mov     eax, [rsp + 40]
-    test    al, 4
+    cmp     cl, KING
+    jae     .Lg_own
+    lea     r10d, [rdx - 16]        /* unsigned to - 16 >= 96: rank 1 or 8 */
+    cmp     r10b, 96
+    sbb     r10d, r10d
+    not     r10d
+    and     r10d, QUEEN
+    test    r8b, 1                  /* odd step = diagonal */
     jnz     1f
-    sub     al, 3
-1:  inc     al
-    mov     cl, [rsp + 9]
-    xor     byte ptr [rbx + rdx], 0x25 /* board[q] ^= pc ^ (col|ROOK) */
-    mov     edx, [rsp + 56]
-    xor     [rbx + rdx], cl
-    xor     cl, 5
-    xor     [rbx + rax], cl         /* board[rk] ^= col|UNMOVED|ROOK */
-2:  ret
+    test    ch, ch
+    jnz     .Lg_dir
+    jmp     .Lg_filter
+1:  cmp     al, [rbx + POS_EP]
+    jne     2f
+    xor     al, 16                  /* ep victim = square ^ 16 */
+    mov     ch, [rbx + rax]
+2:  test    ch, ch
+    jz      .Lg_dir
+.Lg_own:
+    test    ch, [rbx + POS_SIDE]
+    jnz     .Lg_dir
 
-    .section .bss.g_caps_only,"aw",@nobits
-    .globl g_caps_only
-    .type  g_caps_only,@object
-    .size  g_caps_only, 1
-g_caps_only:
-    .zero   1
+.Lg_filter:
+    cmp     ch, [rsp]
+    jae     .Lg_emit
+    test    r10d, r10d
+    jz      .Lg_after
+
+/* r10d counts 7..4: one child per promotion piece. */
+.Lg_emit:
+    push    rsi
+    push    rcx
+    push    32                      /* sizeof(Child) / 4 */
+    pop     rcx
+    mov     rsi, rbx
+    rep     movsd
+    pop     rcx
+    mov     byte ptr [rdi - 128 + rax], 0
+    xor     byte ptr [rdi - 128 + POS_SIDE], COLOR_MASK
+    mov     byte ptr [rdi - 128 + POS_EP], NO_SQUARE
+    lea     eax, [rbp + r8]
+    cmp     eax, edx
+    je      1f
+    cmp     cl, KING
+    jae     1f
+    mov     [rdi - 128 + POS_EP], al
+1:  mov     al, [rbx + rbp]
+    and     al, 31                  /* drop UNMOVED */
+    test    r10d, r10d
+    jz      2f
+    and     al, COLOR_MASK
+    or      al, r10b
+2:  mov     [rdi - 6], ebp          /* Child.m: from */
+    mov     [rdi - 5], dl           /* to */
+    mov     [rdi - 4], r10b         /* promo */
+    mov     [rdi - 3], ch           /* captured */
+    mov     [rdi - 128 + rdx], al
+    mov     byte ptr [rdi - 128 + rbp], 0
+    test    r9d, r9d
+    jz      4f
+    /* Kings on from, through and to: one attacked() call tests all three. */
+    mov     [rdi - 128 + rbp], al
+    mov     [rdi - 128 + r9], al
+    push    rcx
+    push    rax
+    push    r9
+    push    r11
+    add     rdi, -128
+    call    attacked
+    test    eax, eax
+    pop     r11
+    pop     r9
+    pop     rax
+    pop     rcx
+    jnz     3f
+    xor     al, 5
+    mov     [rdi + r9], al
+    mov     byte ptr [rdi + rbp], 0
+    mov     byte ptr [rdi + r11], 0
+    sub     rdi, -128
+3:  xor     r10d, r10d
+4:  pop     rsi
+    mov     eax, edx
+    dec     r10d
+    cmp     r10d, KNIGHT
+    jge     .Lg_emit
+
+.Lg_after:
+    test    ch, ch
+    jnz     .Lg_dir
+    cmp     cl, KNIGHT
+    ja      .Lg_step
+    lea     eax, [rbp + r8]
+    cmp     eax, edx
+    jne     .Lg_dir
+    cmp     cl, KING
+    jae     .Lg_castle
+    test    r8b, 1
+    jnz     .Lg_dir
+    lea     eax, [rbp - 32]         /* unsigned from - 32 >= 64: rank 2 or 7 */
+    cmp     al, 64
+    jae     .Lg_step
+    jmp     .Lg_dir
+
+    .section .text.attacked,"ax",@progbits
+/* Scans outward from every enemy king: castling places three. */
+    .globl attacked
+    .type  attacked,@function
+attacked:
+    movzx   r11d, byte ptr [rdi + POS_SIDE]
+    mov     r8d, r11d
+    xor     r8b, COLOR_MASK | KING
+    push    0x77                    /* h8 */
+    pop     rcx
+.La_king:
+    mov     al, [rdi + rcx]
+    xor     al, r8b
+    test    al, 31                  /* ignore UNMOVED */
+    jz      .La_found
+.La_nk:
+    dec     ecx
+    test    cl, 8
+    jz      .La_king
+    sub     ecx, 8                  /* skip the 0x88 gap */
+    jns     .La_king
+    xor     eax, eax
+    ret
+.La_found:
+    mov     esi, offset D
+.La_dir:
+    lodsb
+    movsx   r9d, al
+    mov     edx, ecx
+    test    al, al
+    jnz     .La_step
+    cmp     esi, offset D + 9
+    jne     .La_nk
+    add     esi, 5                  /* knight steps done: D + 14, K/Q rays */
+    jmp     .La_dir
+.La_step:
+    add     edx, r9d
+    test    dl, 0x88
+    jnz     .La_dir
+    mov     al, [rdi + rdx]
+    and     al, 31                  /* ignore UNMOVED */
+    cmp     esi, offset D + 9
+    ja      1f
+    sub     al, r11b
+    cmp     al, KNIGHT
+    jne     .La_dir
+.La_hit:
+    push    1
+    pop     rax
+    ret
+1:  test    al, al
+    jz      .La_step
+    sub     al, r11b
+    cmp     al, QUEEN
+    ja      .La_dir
+    je      .La_hit
+    cmp     esi, offset D + 19      /* CF = orthogonal ray */
+    sbb     r10d, r10d
+    add     r10d, eax               /* ROOK - 1 = BISHOP - 0 = 5 */
+    cmp     r10b, 5
+    je      .La_hit
+    sub     edx, r9d
+    cmp     edx, ecx
+    jne     .La_dir
+    cmp     al, KING
+    je      .La_hit
+    ja      .La_dir
+    cmp     esi, offset D + 19
+    jb      .La_dir
+    bt      r9d, 31                 /* pawn 1 (white) or 2 (black), + 1 if step < 0 */
+    adc     al, 0
+    cmp     al, 2
+    je      .La_hit
+    jmp     .La_dir
+
+/* GCC would write these sections to the file as zeros; @nobits does not. */
+    .section .g_hist,"aw",@nobits
+    .balign 64
+    .globl g_hist
+g_hist:
+    .zero   0x2000000               /* 4096 * 4096 * 2 */
+    .section .g_tt,"aw",@nobits
+    .balign 64
+    .globl g_tt
+g_tt:
+    .zero   0x4000000               /* (1 << TT_BITS) * 16 */
 
     .section .note.GNU-stack,"",@progbits
 
     .section .rodata.movegen,"a",@progbits
 O:
-    .byte 23, 27, 14, 0, 18, 9      /* tp 1..6; tp 7 (Q) reads D[0] = 14 */
+    .byte 23, 27, 14, 0, 18, 9      /* Q reads D[0] = 14; B (18) is the tail of K/Q (14) */
 D:
-    .byte  14, -14,  18, -18,  31, -31,  33, -33,   0   /*  0: N */
-    .byte   1,  -1,  16, -16,   0                       /*  9: R */
-    .byte   1,  -1,  16, -16,  15,  17, -15, -17,   0   /* 14: K/Q; 18: B */
-    .byte  16,  15,  17,   0                            /* 23: WP */
-    .byte -16, -15, -17,   0                            /* 27: BP */
+    .byte  14, -14,  18, -18,  31, -31,  33, -33,   0  /* 0: N */
+    .byte   1,  -1,  16, -16,   0   /* 9: R */
+    .byte   1,  -1,  16, -16,  15,  17, -15, -17,   0  /* 14: K/Q; 18: B */
+    .byte  16,  15,  17,   0        /* 23: WP */
+    .byte -16, -15, -17,   0        /* 27: BP */
 
     .section .text.move_to_uci,"ax",@progbits
     .globl move_to_uci
@@ -297,7 +284,7 @@ move_to_uci:
     mov     rdi, rsi
     cmp     dl, dh
     jne     1f
-    mov     eax, 0x30303030
+    mov     eax, 0x30303030         /* "0000" */
     stosd
     jmp     3f
 1:  push    2
@@ -306,7 +293,7 @@ move_to_uci:
     mov     ah, al
     shr     ah, 4
     and     al, 7
-    add     ax, 0x3161
+    add     ax, 0x3161              /* 'a' | '1' << 8 */
     stosw
     shr     edx, 8
     loop    2b
@@ -315,7 +302,7 @@ move_to_uci:
     jz      3f
     mov     al, [PIECE_CHARS + 8 + rax]
     stosb
-3:  mov     word ptr [rdi], 10
+3:  mov     word ptr [rdi], 10      /* '\n', 0 */
 #if defined(T1N1_PERFT) || defined(T1N1_TUNE) || defined(T1N1_HOST)
     sub     rdi, rsi
     mov     eax, edi
@@ -329,12 +316,9 @@ move_to_uci:
 #include "params.h"
 #endif
 
-/*
- * eval.h counterpart. rdi pos, rbx sq, rbp t, r14 mg, r15 eg,
- * r13 phase | bishops << 8, r8 sign,
- * r10 own rank, r11 own pawn (9/18; ^27 = enemy pawn, &24 = colour).
- */
-    .equ EVAL_HALF, 270
+/* r13 = phase | white bishops << 8 | black bishops << 12
+ * r11 = own pawn (9/18), ^ 27 = enemy pawn, & 24 = own colour */
+    .equ EVAL_HALF, 270             /* EVAL_HALF_PARAMS */
 
     .section .text.evaluate,"ax",@progbits
     .globl evaluate
@@ -349,8 +333,8 @@ evaluate:
     xor     r13d, r13d
     xor     r14d, r14d
     xor     r15d, r15d
-    push    r15                     /* one fixed slot for the king gap */
-    push    0x77
+    push    r15
+    push    0x77                    /* h8 */
     pop     rbx
 
 .Le_loop:
@@ -360,11 +344,11 @@ evaluate:
 
     push    1
     pop     r8
-    push    9
+    push    9                       /* WHITE | PAWN_W; doubled: BLACK | PAWN_B */
     pop     r11
     mov     eax, ebx
     shr     eax, 4
-    test    dl, 16
+    test    dl, 16                  /* BLACK */
     jz      1f
     neg     r8
     add     r11d, r11d
@@ -385,15 +369,15 @@ evaluate:
     cmp     dl, 2
     jae     3f
     shl     eax, 3
-    lea     eax, [rax + rcx + 22]
+    lea     eax, [rax + rcx + 22]   /* P table */
     test    dl, dl
     jz      4f
-    add     eax, 56
+    add     eax, 56                 /* K table: 22 + 56 */
     jmp     4f
 3:  cmp     cl, 4
     jb      5f
     xor     cl, 7
-5:  lea     eax, [rcx + rax*4 + 78]
+5:  lea     eax, [rcx + rax*4 + 78] /* N/B/R/Q tables: 78 + t * 32 */
     shl     edx, 5
     add     eax, edx
 4:  call    .Le_add
@@ -402,16 +386,16 @@ evaluate:
     cmp     ebp, 1
     jbe     .Le_pk
 
-    mov     al, 1
-    cmp     ebp, 3
+    mov     al, 1                   /* phase: N/B 1, R 2, Q 4 */
+    cmp     ebp, 3                  /* B */
     jne     13f
     xor     ecx, ecx
     inc     ch
-    test    r11b, 16
+    test    r11b, 16                /* BLACK */
     jz      14f
     shl     ecx, 4
 14: add     r13d, ecx
-13: cmp     ebp, 4
+13: cmp     ebp, 4                  /* R */
     jb      15f
     lea     eax, [rax + rax]
     je      15f
@@ -421,7 +405,7 @@ evaluate:
     mov     eax, ebx
     call    .Le_patk_opp
     jnz     16f
-    mov     al, 11                  /* PATK */
+    mov     al, 11                  /* EVAL_I_PATK */
     call    .Le_addb
 16:
     movzx   esi, byte ptr [O + 1 + rbp]
@@ -450,17 +434,17 @@ evaluate:
     jz      22f
     and     cl, 7
     lea     edx, [rbp + 2]
-    cmp     cl, dl                  /* ebp>=2 => dl>=4 > KING(3) */
+    cmp     cl, dl                  /* dl >= 4 > KING: skips kings */
     jbe     .Le_mdir
-    mov     al, 12                  /* THREAT */
+    mov     al, 12                  /* EVAL_I_THREAT */
     call    .Le_addb
     jmp     .Le_mdir
-22: cmp     ebp, 2
+22: cmp     ebp, 2                  /* N: single step */
     jne     .Le_mstep
     jmp     .Le_mdir
 
 .Le_mdone:
-    cmp     ebp, 5
+    cmp     ebp, 5                  /* Q */
     jne     24f
     shr     r10d, 1
 24: lea     ecx, [r10 + 1]
@@ -476,15 +460,15 @@ evaluate:
     mov     edx, r11d
     call    .Le_row3
     dec     ecx
-    mov     ebp, ecx                /* same-rank neighbours, excluding self */
+    mov     ebp, ecx
     jnz     1f
     call    .Le_patk_own
     jnz     6f
-1:  mov     al, 13                  /* PPROT */
+1:  mov     al, 13                  /* EVAL_I_PPROT */
     call    .Le_addb
 6:  mov     eax, ebx
     mov     edx, r11d
-    xor     dl, 27                  /* opp_p */
+    xor     dl, 27
 7:  add     eax, esi
     test    al, 0x88
     jnz     8f
@@ -493,21 +477,19 @@ evaluate:
     jmp     .Le_next
 8:  lea     eax, [r10 + 17]         /* EVAL_I_PASS(18) + (rank - 1) */
     call    .Le_add
-    add     esi, ebx                /* next square */
+    add     esi, ebx
     cmp     byte ptr [rdi + rsi], 0
     jne     9f
-    add     eax, 6                  /* EVAL_I_PASS_FREE(24) + (rank - 1) */
+    add     eax, 6                  /* EVAL_I_PASS_FREE - EVAL_I_PASS */
     call    .Le_add
-9:  cmp     r10d, 3
+9:  cmp     r10d, 3                 /* rank 4 and up */
     jb      .Le_next
     mov     ecx, ebp
-    mov     al, 10                  /* PASS_CHAIN */
+    mov     al, 10                  /* EVAL_I_PASS_CHAIN */
     call    .Le_addc
-    push    0x77
+    push    0x77                    /* h8 */
     pop     rbp
-/* Only advanced passers need the two king distances. With 0x88 squares,
- * abs(king - target) + 8 separates rank distance and biased file delta.
- * The coefficient is black distance minus white distance for either pawn. */
+/* 0x88 difference + 8: high nibble = ranks, low nibble - 8 = files. */
 .Le_kdist:
     mov     al, [rdi + rbp]
     and     al, 7
@@ -526,11 +508,11 @@ evaluate:
     neg     eax
 11: cmp     eax, ecx
     cmovb   eax, ecx
-    test    byte ptr [rdi + rbp], 16
+    test    byte ptr [rdi + rbp], 16  /* BLACK */
     jnz     12f
     neg     eax
 12: mov     r8d, eax
-    mov     al, 9                   /* PASS_KING */
+    mov     al, 9                   /* EVAL_I_PASS_KING */
     call    .Le_addb
 .Le_kdnext:
     dec     ebp
@@ -538,7 +520,7 @@ evaluate:
     jmp     .Le_next
 
 .Le_king:
-    /* Descending scan leaves lower square minus higher square. */
+    /* slot = sq - slot: lower - higher after both kings */
     pop     rax
     neg     eax
     add     eax, ebx
@@ -548,7 +530,7 @@ evaluate:
     jnz     .Le_next
     mov     edx, r11d
     call    .Le_row3
-    mov     al, 8                   /* KSH1 */
+    mov     al, 8                   /* EVAL_I_KSH1 */
     call    .Le_addc
 
 .Le_next:
@@ -558,25 +540,25 @@ evaluate:
     mov     eax, r13d
     shr     eax, 8
     xor     r8d, r8d
-    test    al, 14
+    test    al, 14                  /* white bishops >= 2 */
     setnz   r8b
-    cmp     al, 32
+    cmp     al, 32                  /* black bishops >= 2 */
     jb      25f
     dec     r8d
-25: mov     al, 7
+25: mov     al, 7                   /* EVAL_I_BPAIR */
     call    .Le_addb
 
-    /* Tempo leaves r8d = side sign for the taper. */
+    /* r8d = side sign, reused by the taper */
     push    1
     pop     r8
     cmp     byte ptr [rdi + POS_SIDE], 8
     je      26f
     neg     r8d
-26: mov     al, 6
+26: mov     al, 6                   /* EVAL_I_TEMPO */
     call    .Le_addb
 
     movzx   eax, r13b
-    cmp     al, 24
+    cmp     al, 24                  /* full phase */
     jbe     27f
     push    24
     pop     rax
@@ -585,10 +567,10 @@ evaluate:
     imul    r15d, r15d, 24
     lea     eax, [r14 + r15]
     pop     rcx
-    add     ecx, 1024 + 0x70
+    add     ecx, 1024 + 0x70        /* EVAL_GAP_ONE + 0x70 - gap */
     imul    eax, ecx
     .if EVAL_STEP == 8
-    mov     ecx, 3 * 1024
+    mov     ecx, 3 * 1024           /* 24 * EVAL_GAP_ONE / EVAL_STEP */
     .else
     imul    eax, eax, EVAL_STEP
     mov     ecx, 24 * 1024
@@ -604,11 +586,12 @@ evaluate:
     pop     rbx
     ret
 
-.Le_addc:                           /* count is the last term for this piece */
+    .section .text.eval_add,"ax",@progbits
+.Le_addc:                           /* fall-through entries: r8d *= ecx, destroyed */
     imul    r8d, ecx
-.Le_addb:                           /* al = idx (<256), r8d = coeff */
+.Le_addb:                           /* index in al */
     movzx   eax, al
-.Le_add:                            /* eax = idx, r8d = coeff; clobbers r9d */
+.Le_add:                            /* index in eax, r8d = coefficient, clobbers r9d */
     movsx   r9d, byte ptr [g_eval_w + rax]
     imul    r9d, r8d
     add     r14d, r9d
@@ -617,33 +600,33 @@ evaluate:
     add     r15d, r9d
     ret
 
-/* ZF set if either diagonal holds the requested pawn. Padding between
- * 0x88 ranks is zero. A two-square probe must fit within board[0..119].
- * The two excluded corner centres are on ranks without pawns. */
+    .section .text.eval_patk,"ax",@progbits
+/* ZF = pawn dl on either diagonal.  One bounds check covers both squares:
+ * 0x88 padding is 0, and the squares it excludes never hold pawns. */
 .Le_patk_opp:
     mov     edx, r11d
     xor     dl, 27
     imul    ecx, r8d, 16
     add     ecx, eax
     jmp     .Le_diag
-.Le_patk_own:                       /* dl still holds our pawn after row3 */
+.Le_patk_own:                       /* dl = own pawn, left by row3 */
     mov     ecx, eax
     sub     ecx, esi
 .Le_diag:
     dec     ecx
-    cmp     ecx, 117
+    cmp     ecx, 117                /* sizeof board - 3 */
     ja      1f
     cmp     dl, [rdi + rcx]
     je      1f
     cmp     dl, [rdi + rcx + 2]
 1:  ret
 
-/* Count pawns of type dl on this square and its horizontal neighbours.
- * Only ranks 2 through 7 can hold pawns. Return ecx = count, ZF if zero. */
+    .section .text.eval_row3,"ax",@progbits
+/* ecx = pawns dl on eax - 1 .. eax + 1, ZF if none */
 .Le_row3:
     xor     ecx, ecx
     lea     r9d, [rax - 16]
-    cmp     r9d, 88
+    cmp     r9d, 88                 /* ranks 2..7 */
     jae     3f
     cmp     dl, [rdi + rax - 1]
     sete    cl
@@ -656,24 +639,38 @@ evaluate:
 3:  test    ecx, ecx
     ret
 
-    .section .text.now_ms,"ax",@progbits
+    .section .text.elapsed,"ax",@progbits
+#if defined(T1N1_PERFT)
     .globl now_ms
     .type  now_ms,@function
 now_ms:
+    push    rbx
+    mov     ebx, offset g_zero - 0x04  /* G_START */
+    call    elapsed
+    pop     rbx
+    ret
+    .section .bss.g_zero,"aw",@nobits
+g_zero:
+    .zero   4
+    .section .text.elapsed,"ax",@progbits
+#endif
+/* rbx = g_globals + 0x7c */
+elapsed:
     push    rax
     push    rax
     mov     eax, 228                /* SYS_CLOCK_GETTIME */
-    push    1
-    pop     rdi                     /* CLOCK_MONOTONIC */
+    push    1                       /* CLOCK_MONOTONIC */
+    pop     rdi
     mov     rsi, rsp
     syscall
-    pop     rcx                     /* tv_sec */
-    pop     rax                     /* tv_nsec */
+    pop     rcx
+    pop     rax
     cdq
-    mov     esi, 1000000
+    mov     esi, 1000000            /* ns per ms */
     div     esi
     imul    ecx, ecx, 1000
     add     eax, ecx
+    sub     eax, [rbx + 0x04]       /* G_START */
     ret
 
     .section .text.pos_set_fen,"ax",@progbits
@@ -708,117 +705,8 @@ next_word:
 1:
     ret
 
-    .globl pos_set_fen
-    .type  pos_set_fen,@function
-pos_set_fen:
-    push    rbx
 #if !defined(T1N1_PERFT)
-    mov     rdi, r15
-#endif
-    mov     ebx, edi
-    xor     eax, eax
-    push    122
-    pop     rcx
-    rep     stosb
-
-    call    .Lskip_sp
-    push    0x70
-    pop     rdx
-.Lf_board:
-    lodsb
-    cmp     al, ' '
-    jle     .Lf_side
-    cmp     al, '/'
-    jne     2f
-    sub     edx, 0x18
-    jmp     .Lf_board
-2:
-    mov     edi, offset PIECE_CHARS + 1
-    push    15
-    pop     rcx
-    repne   scasb
-    je      3f
-    sub     al, '0'
-    cmp     al, 9
-    jae     .Lf_board
-    add     edx, eax
-    jmp     .Lf_board
-3:
-    test    dl, 0x88
-    jnz     .Lf_board
-    mov     al, 23
-    sub     al, cl                  /* i + 8 = (15 - rcx) + 8 = 23 - rcx */
-    mov     [rbx + rdx], al
-    inc     edx
-    jmp     .Lf_board
-
-.Lf_side:
-    dec     esi
-    call    .Lskip_sp
-    mov     al, 8
-    cmp     byte ptr [rsi], 'b'
-    jne     4f
-    mov     al, 16
-4:
-    mov     [rbx + POS_SIDE], al
-
-    call    .Lnext_w
-.Lf_castle:
-    lodsb
-    cmp     al, ' '
-    jle     .Lf_ep
-    cmp     al, '-'
-    jle     .Lf_castle
-    mov     edx, ebx
-    test    al, 32
-    jz      5f
-    add     edx, 0x70
-5:
-    xor     ecx, ecx
-    test    al, 2
-    jz      6f
-    mov     cl, 7
-6:
-    mov     al, [rdx + 4]
-    and     al, 7
-    cmp     al, KING
-    jne     .Lf_castle
-    mov     al, [rdx + rcx]
-    and     al, 7
-    cmp     al, 6
-    jne     .Lf_castle
-    or      byte ptr [rdx + 4], UNMOVED
-    or      byte ptr [rdx + rcx], UNMOVED
-    jmp     .Lf_castle
-
-.Lf_ep:
-    dec     esi
-    call    .Lskip_sp
-    mov     al, NO_SQUARE
-    cmp     byte ptr [rsi], '-'
-    jle     7f
-    mov     al, [rsi + 1]
-    shl     al, 4
-    add     al, [rsi]
-    sub     al, 0x71                /* ((r - '1') << 4) + (f - 'a') mod 256 */
-7:
-    mov     [rbx + POS_EP], al
-
-.Lf_tail:
-    call    .Lnext_w
-    mov     al, [rsi]
-    sub     al, '0'
-    cmp     al, 10
-    jb      .Lf_tail
-#ifdef T1N1_PERFT
-    mov     rax, rsi
-#endif
-    pop     rbx
-    ret
-
-#if !defined(T1N1_PERFT)
-/* rbx stays at g_globals + 0x7c for the whole run so every hot global is a
- * signed disp8 away (the G_* offsets below). */
+/* rbx = g_globals + 0x7c throughout: hot globals within disp8 */
 #define T1N1_EQU(N, d, lo, hi, c, r) .equ P_##N, d ;
 T1N1_SEARCH_PARAMS(T1N1_EQU)
 T1N1_TIME_PARAMS(T1N1_EQU)
@@ -831,52 +719,50 @@ T1N1_TIME_PARAMS(T1N1_EQU)
     .equ G_BEST,   0x0c
     .equ G_STOP,   0x10
     .equ G_NREP,   0x14
-    .equ G_CAPS,   0x18
 
     .section .text._start,"ax",@progbits
     .globl _start
     .type  _start,@function
 _start:
-    sub     rsp, 80                 /* [rsp+0..63]=lim[16], [rsp+64..71]=buf */
+    sub     rsp, 80                 /* [0..63] = SearchLimits, [64..71] = move text */
     mov     ebx, offset g_globals + 0x7c
-    lea     r15, [rbx + G_POS]      /* r15 = &g_pos */
+    lea     r15, [rbx + G_POS]      /* r15 = g_pos throughout */
 
     .globl main
     .type  main,@function
 main:
 .Lu_new_game:
-    mov     esi, offset START_FEN
-    call    pos_set_fen
+    call    .Lpos_start
 
 .Lu_read_loop:
     mov     ebp, offset g_line
     mov     esi, ebp
     xor     edi, edi
-    push    1
+    push    1                       /* read one byte */
     pop     rdx
 .Lu_rd:
     xor     eax, eax                /* SYS_READ */
     syscall
     dec     eax
-    jnz     .Lu_rd_done             /* ZF=0 on EOF/error */
+    jnz     .Lu_rd_done
     mov     al, [rsi]
-    cmp     al, 10                  /* '\n' (sets ZF=1) */
+    cmp     al, 10                  /* '\n' */
     je      .Lu_rd_done
     cmp     al, ' '
     jae     1f
     mov     byte ptr [rsi], ' '
 1:
-    cmp     esi, offset g_line + 32768
+    cmp     esi, offset g_line + 32768  /* LINE_MAX */
     jae     .Lu_rd
     inc     esi
     jmp     .Lu_rd
 .Lu_rd_done:
-    mov     byte ptr [rsi], 0       /* preserves ZF */
+    mov     byte ptr [rsi], 0       /* mov keeps ZF: 1 = newline, 0 = EOF */
     jz      .Lu_parse
     cmp     esi, ebp
     jne     .Lu_parse
 .Lu_exit:
-    push    60                      /* SYS_EXIT (single-threaded) */
+    push    60                      /* SYS_EXIT */
     pop     rax
     xor     edi, edi
     syscall
@@ -903,59 +789,89 @@ main:
     mov     esi, offset .Ls_uci
     cmp     byte ptr [rbp + 3], ' '
     jle     .Lu_out_loop
-    mov     edi, offset g_tt
-    mov     ecx, 0x4000000          /* 16 * (1 << 22) */
+    mov     edi, offset g_hist      /* g_hist and g_tt, adjacent */
+    mov     ecx, 0x6000000          /* sizeof g_hist + sizeof g_tt */
     xor     eax, eax
     rep     stosb
-    mov     [rbx + G_NREP], eax
     jmp     .Lu_new_game
 3:
     cmp     al, 'g'
     je      .Lu_go
     cmp     al, 'p'
-    jne     .Lu_mv_done
+    jne     .Lu_read_loop
 
 .Lu_pos:
-    mov     al, [rsi]
-    cmp     al, 's'
-    jne     6f
-    push    rsi
-    mov     esi, offset START_FEN
-    call    pos_set_fen
-    pop     rsi
+    call    .Lpos_start             /* `position fen` is not supported: always startpos */
     call    .Lnext_w
-    jmp     .Lu_moves
-6:
-    cmp     al, 'f'
-    jne     .Lu_mv_done
-    call    .Lnext_w
-    call    pos_set_fen
-.Lu_moves:
     and     dword ptr [rbx + G_NREP], 0
-.Lu_mv_loop:
+.Lu_moves:
     push    rsi
     mov     rdi, r15
     call    pos_hash
-    pop     rsi
     call    .Lpush_rep
+    pop     rsi
     call    .Lnext_w
     cmp     byte ptr [rsi], 0
-    je      .Lu_mv_done
-    mov     edx, esi
-    push    rsi
-    mov     esi, offset match_uci_cb
-    call    gen_legal
-    pop     rsi
-    test    eax, eax
-    jnz     .Lu_mv_loop
 .Lu_mv_done:
-    jmp     .Lu_read_loop
+    je      .Lu_read_loop
+    mov     r12, rsi
+    mov     rdi, r15
+    mov     ebp, offset g_list
+    mov     esi, ebp
+    xor     edx, edx
+    call    gen_moves
+    xchg    r13, rax
+1:  cmp     rbp, r13
+    jae     .Lu_read_loop
+    mov     edi, [rbp + CH_MOVE]
+    lea     rsi, [rsp + 64]
+    call    move_to_uci
+    mov     eax, [rsp + 64]
+    cmp     eax, [r12]
+    jne     2f
+    mov     al, [rsp + 68]
+    cmp     al, [r12 + 4]
+    je      3f
+    cmp     al, 10                  /* '\n' */
+    je      3f
+2:  sub     rbp, -128
+    jmp     1b
+3:  mov     rdi, rbp
+    call    attacked
+    test    eax, eax
+    jnz     .Lu_read_loop
+    mov     rsi, rbp
+    mov     rdi, r15
+    push    32                      /* sizeof(Child) / 4 */
+    pop     rcx
+    rep     movsd
+    mov     rsi, r12
+    jmp     .Lu_moves
 
+    .section .text.pos_start,"ax",@progbits
+.Lpos_start:
+    mov     edi, r15d
+    xor     eax, eax
+    push    120                     /* sizeof board */
+    pop     rcx
+    rep     stosb
+    mov     word ptr [rdi], NO_SQUARE << 8 | 8  /* ep = none, side = WHITE */
+    mov     cl, 8                   /* files */
+1:  mov     al, [BACK_RANK - 1 + rcx]
+    mov     [r15 + rcx - 1], al
+    xor     al, COLOR_MASK
+    mov     [r15 + rcx + 0x6f], al  /* rank 8 */
+    mov     byte ptr [r15 + rcx + 0x0f], 9  /* rank 2: WHITE | PAWN_W */
+    mov     byte ptr [r15 + rcx + 0x5f], 18  /* rank 7: BLACK | PAWN_B */
+    loop    1b
+    ret
+
+    .section .text._start
 .Lu_go:
-    /* GO_SLOT perfect hash: (s[0] ^ s[4]) >> 1 & 15. */
+    /* GO_SLOT perfect hash: (s[0] ^ s[4]) >> 1 & 15 */
     mov     rdi, rsp
     xor     eax, eax
-    push    64
+    push    64                      /* sizeof(SearchLimits) */
     pop     rcx
     rep     stosb
 .Lu_go_tok:
@@ -982,95 +898,77 @@ main:
     jmp     .Lu_go_tok
 
 .Lu_go_run:
-    push    3
-    pop     rbp
-    cmp     byte ptr [rbx + G_SIDE], 8
-    jne     4f
-    mov     bpl, 9
-4:
-    mov     r12d, [rsp + rbp*4]
-    mov     r13d, [rsp + 24]
-    call    now_ms
+    and     dword ptr [rbx + G_START], 0
+    call    elapsed
     mov     [rbx + G_START], eax
-    mov     r14d, 0x7fffffff
-    mov     [rbx + G_HARD], r14d
-    push    P_TM_SOFT_DIV
-    pop     rcx
-    mov     eax, [rsp + 48]
-    test    eax, eax
-    jz      5f
-    imul    r12d, eax, P_TM_HARD_DIV
-    push    1
-    pop     rcx
-5:
-    test    r12d, r12d
-    jz      .Lu_noclock
-    mov     eax, r12d
-    .if P_TM_HARD_DIV == 16
-    shr     eax, 4
-    .else
-    xor     edx, edx
-    push    P_TM_HARD_DIV
-    pop     rdi
-    div     edi
-    .endif
-    .if P_TM_OVERHEAD != 0
-    sub     eax, P_TM_OVERHEAD
-    .endif
-    mov     [rbx + G_HARD], eax
-    cdq
-    idiv    ecx
-    mov     r14d, eax
-    xor     ebp, 2                  /* slot ^ 2 = inc */
-    .if P_TM_INC_PCT == 75
-    imul    eax, dword ptr [rsp + rbp*4], 3
-    sar     eax, 2
-    .else
-    imul    eax, dword ptr [rsp + rbp*4], P_TM_INC_PCT
-    push    100
-    pop     rcx
-    cdq
-    idiv    ecx
-    .endif
-    add     r14d, eax
-    jmp     .Lu_check_maxd
-.Lu_noclock:
-    test    r13d, r13d
-    jnz     .Lu_start_id
-    push    P_BARE_DEPTH
-    pop     r13
-.Lu_check_maxd:
-    test    r13d, r13d
-    jnz     .Lu_start_id
-    push    64
-    pop     r13
-.Lu_start_id:
-    xor     eax, eax
-    mov     [rbx + G_NODES], eax
-    mov     [rbx + G_BEST], rax     /* g_best = 0, g_stop = 0 */
-    mov     edi, offset g_ord
-    mov     ecx, 0x1e104
-    rep     stosb
-
-    push    1
+    push    3                       /* btime; ^ 2 = binc */
     pop     rbp
-.Lu_id_loop:
-    cmp     ebp, r13d
-    jg      .Lu_id_done
+    cmp     byte ptr [rbx + G_SIDE], 8  /* WHITE */
+    jne     1f
+    mov     bpl, 9                  /* wtime; ^ 2 = winc */
+1:  mov     eax, [rsp + rbp*4]
+    xor     ebp, 2
+    mov     r14d, [rsp + rbp*4]
+    shr     r14d, 1                 /* TM_INC_PCT = 50 */
+    push    64                      /* MAXPLY */
+    pop     r13
+    cdq
+    push    P_TM_HARD_DIV
+    pop     rcx
+    div     ecx
+    mov     [rbx + G_HARD], eax
+    mov     cl, P_TM_SOFT_DIV
+    cdq
+    div     ecx
+    add     r14d, eax
+    mov     eax, [rsp + 48]         /* movetime */
+    or      eax, [rbx + G_HARD]
+    jnz     2f
+    mov     r13b, P_BARE_DEPTH
+    dec     eax
+    shr     eax, 1
+2:  cmp     dword ptr [rbx + G_HARD], 0
+    jne     3f
+    mov     [rbx + G_HARD], eax
+    mov     r14d, eax
+3:  mov     eax, [rsp + 24]         /* depth */
+    test    eax, eax
+    jz      4f
+    xchg    r13d, eax
+4:  xor     ebp, ebp
+    mov     [rbx + G_BEST], rbp     /* also clears g_stop */
+    xor     r12d, r12d
+
+.Lu_deepen:
+    inc     ebp
+    push    P_ASP_MARGIN
+    pop     rcx
+.Lu_window:
+    push    rcx
     mov     rdi, r15
-    mov     esi, -30000
-    mov     edx, 30000
+    mov     esi, r12d
+    sub     esi, ecx
+    lea     edx, [r12 + rcx]
     mov     ecx, ebp
     xor     r8d, r8d
     call    search
+    pop     rcx
     cmp     dword ptr [rbx + G_STOP], 0
     jne     .Lu_id_done
-    call    now_ms
-    sub     eax, [rbx + G_START]
+    xchg    r12d, eax
+    sub     eax, r12d
+    cdq
+    xor     eax, edx
+    sub     eax, edx
+    cmp     eax, ecx
+    jl      5f
+    shl     ecx, P_ASP_SHIFT
+    jmp     .Lu_window
+5:  call    elapsed
     cmp     eax, r14d
     jge     .Lu_id_done
-    inc     ebp
-    jmp     .Lu_id_loop
+    cmp     ebp, r13d
+    jl      .Lu_deepen
 .Lu_id_done:
     mov     esi, offset .Ls_bm
     call    .Lu_out
@@ -1079,24 +977,30 @@ main:
     call    move_to_uci
     jmp     .Lu_out_loop
 
+    .section .text.push_rep,"ax",@progbits
 .Lpush_rep:
     mov     ecx, [rbx + G_NREP]
     mov     [g_rep + rcx*8], rax
     inc     dword ptr [rbx + G_NREP]
     ret
 
+    .section .text.out,"ax",@progbits
 .Lu_out:
     xor     edx, edx
 7:  cmp     byte ptr [rsi + rdx], 0
     je      8f
     inc     edx
     jmp     7b
-8:  push    1
+8:  push    1                       /* SYS_WRITE, stdout */
     pop     rax
     mov     edi, eax
     syscall
     ret
 
+    .section .rodata.uci_str,"a",@progbits
+    .section .rodata.back_rank,"a",@progbits
+BACK_RANK:
+    .byte 46, 12, 13, 15, 43, 13, 12, 46  /* RNBQKBNR | WHITE, K and R | UNMOVED */
     .section .rodata.uci_str,"a",@progbits
 .Ls_uci:
     .asciz  "id name t1n1\nid author t1n1\nuciok\n"
@@ -1105,89 +1009,66 @@ main:
 .Ls_bm:
     .asciz  "bestmove "
 
-/* optimized search modified from output of engine.c and chess.c */
-    .section .text.search,"ax",@progbits
+    .section .text.pos_hash,"ax",@progbits
     .globl pos_hash
     .type  pos_hash,@function
 pos_hash:
     mov     rsi, rdi
     xor     eax, eax
-    push    61
+    push    61                      /* sizeof(Position) / 2 */
     pop     rcx
 1:  xor     ax, [rsi]
     add     rsi, 2
-    imul    rax, rax, -0x61c8864f
+    imul    rax, rax, -0x61c8864f   /* (int)0x9E3779B1 */
     dec     ecx
     jnz     1b
     ret
 
-    .globl match_uci_cb
-    .type  match_uci_cb,@function
-match_uci_cb:
-    push    rax
-    mov     r8, rdx
-    mov     edi, esi
-    mov     rsi, rsp
-    call    move_to_uci
-    mov     rdi, rsp
-    mov     rsi, r8
-1:  lodsb
-    scasb
-    je      1b
-    xor     ecx, ecx
-    cmp     byte ptr [rdi - 1], 10
-    jne     2f
-    cmp     al, ' '
-    jg      2f
-    mov     cl, 2
-2:  mov     eax, ecx
-    pop     rdx
+    .section .text.hist_key,"ax",@progbits
+/* rdx = child.  eax = piece << 7 | to, ecx = to */
+.Ls_key:
+    movzx   ecx, byte ptr [rdx + CH_MOVE + 1]
+    movzx   eax, byte ptr [rdx + rcx]
+    shl     eax, 7
+    add     eax, ecx
     ret
 
-.Ls_collect:
-    push    1
-    pop     rcx
-#if T1N1_F_HIST
-    movzx   eax, si
-    mov     eax, [g_ord + 260 + rax*4]
-    shr     eax, 4
-    add     ecx, eax
-#endif
-#if T1N1_F_KILLER
-    cmp     [rdx + 8], esi
-    jne     1f
-    mov     ecx, 0x20000000
-1:
-#endif
-    mov     eax, esi
-    shr     eax, 16
-    jz      2f
-    and     eax, 0x7ff
-    lea     ecx, [rax*8 + 0x20000000]
-    mov     eax, esi
-    movzx   eax, ah
-    movzx   eax, byte ptr [rdi + rax]
-    and     al, 7
-    sub     ecx, eax
-2:
-#if T1N1_F_TT
-    cmp     [rdx + 4], esi
-    jne     3f
-    or      ecx, -1
-3:
-#endif
-    mov     eax, [rdx]
-    inc     dword ptr [rdx]
-    mov     [rdx + rax*8 + 16], esi
-    mov     [rdx + rax*8 + 20], ecx
-    mov     rsi, rdi
-    shl     eax, 7
-    lea     rdi, [rdx + rax + 0x700]
-    push    122
-    pop     rcx
-    rep     movsb
-    xor     eax, eax
+    .section .text.hist_add,"ax",@progbits
+/* g_hist[eax] += edi - g_hist[eax] * |edi| / 8192 */
+.Ls_bump:
+    movsx   ecx, word ptr [rax*2 + g_hist]
+    imul    ecx, edi
+    test    edi, edi
+    jns     1f
+    neg     ecx
+1:  sar     ecx, 13
+    sub     ecx, edi
+    sub     [rax*2 + g_hist], cx
     ret
+
+    .section .text.search,"ax",@progbits
+    .if P_LMR_DIV != 8 || P_TM_INC_PCT != 50 || P_TM_OVERHEAD != 0
+    .error "the search has these three built in"
+    .endif
+
+/* r12 = pos until gen_moves, then alpha */
+    .equ L_HASH,  0x00
+    .equ L_TT,    0x08
+    .equ L_ALPHA, 0x10
+    .equ L_ALPHA0, 0x14
+    .equ L_CHECK, 0x18
+    .equ L_TTM,   0x1c
+    .equ L_BM,    0x20              /* L_BM and L_I are written as one qword */
+    .equ L_I,     0x24
+    .equ L_MOVE,  0x28
+    .equ L_D,     0x2c
+    .equ L_A,     0x30
+    .equ L_EVAL,  0x34
+    .equ L_CHILD, 0x38
+    .equ L_END,   0x40
+    .equ L_CONT,  0x48
+    .equ L_LIST,  0x50
+    .equ L_SIZE,  0x8058            /* 256 Children + locals */
 
     .globl search
     .type  search,@function
@@ -1197,10 +1078,10 @@ search:
     push    r13
     push    r14
     push    r15
-    sub     rsp, 0x7540
+    sub     rsp, L_SIZE
     mov     r12, rdi
-    mov     [rsp + 0x10], esi
-    mov     [rsp + 0x14], esi
+    mov     [rsp + L_ALPHA], esi
+    mov     [rsp + L_ALPHA0], esi
     mov     r15d, edx
     mov     r14d, ecx
     mov     r13d, r8d
@@ -1209,10 +1090,9 @@ search:
     mov     [rsp], rax
 
     inc     dword ptr [rbx + G_NODES]
-    test    dword ptr [rbx + G_NODES], 1023
+    test    dword ptr [rbx + G_NODES], 1023  /* every 1024 nodes */
     jnz     1f
-    call    now_ms
-    sub     eax, [rbx + G_START]
+    call    elapsed
     cmp     eax, [rbx + G_HARD]
     jle     1f
     mov     eax, [rbx + G_BEST]
@@ -1232,30 +1112,30 @@ search:
 #endif
 
 .Ls_tt:
-    and     dword ptr [rsp + 0x44], 0
+    and     dword ptr [rsp + L_TTM], 0
 #if T1N1_F_TT
     mov     eax, [rsp + 4]
-    shr     eax, 6
+    shr     eax, 6                  /* (h >> (64 - TT_BITS)) * 16 */
     and     al, -16
     add     eax, offset g_tt
-    mov     [rsp + 0x08], rax
+    mov     [rsp + L_TT], rax
     mov     edx, [rsp]
     cmp     [rax], edx
     jne     .Ls_check
-    mov     edx, [rax + 4]
-    mov     [rsp + 0x44], edx
-    movsx   ebp, word ptr [rax + 8]
+    mov     edx, [rax + 4]          /* TTEntry.move */
+    mov     [rsp + L_TTM], edx
+    movsx   ebp, word ptr [rax + 8] /* score */
     test    r13d, r13d
     jz      .Ls_check
-    movsx   edx, byte ptr [rax + 10]
+    movsx   edx, byte ptr [rax + 10]  /* depth */
     cmp     edx, r14d
     jl      .Ls_check
-    movzx   ecx, byte ptr [rax + 11]
+    movzx   ecx, byte ptr [rax + 11]  /* flag */
     cmp     ebp, r15d
     jl      2f
     or      cl, 2
     jmp     3f
-2:  cmp     ebp, [rsp + 0x10]
+2:  cmp     ebp, [rsp + L_ALPHA]
     jg      3f
     or      cl, 1
 3:  cmp     cl, 3
@@ -1266,38 +1146,54 @@ search:
     test    r14d, r14d
     jns     4f
     xor     r14d, r14d
-4:
-    xor     byte ptr [r12 + POS_SIDE], COLOR_MASK
+4:  xor     byte ptr [r12 + POS_SIDE], COLOR_MASK
     mov     rdi, r12
-    xor     esi, esi
-    call    gen_legal
+    call    attacked
     xor     byte ptr [r12 + POS_SIDE], COLOR_MASK
-    mov     [rsp + 0x18], eax
+    mov     [rsp + L_CHECK], eax
     add     r14d, eax
+#if T1N1_F_TT
     cmp     r14d, 4
     jl      5f
-    cmp     dword ptr [rsp + 0x44], 1
-    sbb     r14d, 0                 /* no TT move at depth >= 4 */
+    cmp     dword ptr [rsp + L_TTM], 1
+    sbb     r14d, 0                 /* CF = no TT move */
 5:
+#endif
     mov     rdi, r12
     call    evaluate
-    mov     ebp, eax
-    cmp     r13d, 64
+    xchg    ebp, eax
+#if T1N1_F_TT
+    mov     rdx, [rsp + L_TT]
+    mov     eax, [rsp + L_HASH]
+    cmp     [rdx], eax
+    jne     6f
+    movsx   eax, word ptr [rdx + 8] /* score */
+    mov     cl, [rdx + 11]          /* flag */
+    cmp     eax, ebp
+    jg      5f
+    shr     ecx, 1
+5:  test    cl, 1
+    jz      6f
+    xchg    ebp, eax
+6:
+#endif
+    cmp     r13d, 64                /* MAXPLY */
     jge     .Ls_ret_ebp
+    mov     [rsp + L_EVAL], ebp
 
     test    r14d, r14d
     jg      .Ls_prune
     cmp     ebp, r15d
     jge     .Ls_ret_ebp
-    cmp     ebp, [rsp + 0x10]
+    cmp     ebp, [rsp + L_ALPHA]
     jle     .Ls_gen
-    mov     [rsp + 0x10], ebp
+    mov     [rsp + L_ALPHA], ebp
     jmp     .Ls_gen
 
 .Ls_prune:
-    cmp     dword ptr [rsp + 0x18], 0
+    cmp     dword ptr [rsp + L_CHECK], 0
     jne     .Ls_init_best
-    cmp     r15d, -29000 + 64
+    cmp     r15d, -29000 + 64       /* -MATE + MAXPLY */
     jle     .Ls_init_best
     cmp     ebp, r15d
     jl      .Ls_init_best
@@ -1313,10 +1209,10 @@ search:
 #if T1N1_F_NMP
     cmp     r14d, P_NMP_MIN
     jl      .Ls_init_best
-    movzx   eax, byte ptr [r12 + POS_EP]
-    push    rax
+    push    qword ptr [r12 + POS_SIDE]
     xor     byte ptr [r12 + POS_SIDE], COLOR_MASK
     mov     byte ptr [r12 + POS_EP], NO_SQUARE
+    and     dword ptr [g_path + 4 + r13*4], 0
     mov     eax, r14d
     .if P_NMP_DIV == 4
     shr     eax, 2
@@ -1326,8 +1222,7 @@ search:
     pop     rcx
     div     ecx
     .endif
-    mov     ecx, r14d
-    sub     ecx, P_NMP_BASE
+    lea     ecx, [r14 - P_NMP_BASE]
     sub     ecx, eax
     mov     rdi, r12
     mov     esi, r15d
@@ -1335,102 +1230,134 @@ search:
     lea     edx, [rsi + 1]
     lea     r8d, [r13 + 1]
     call    search
-    pop     rdx
-    xor     byte ptr [r12 + POS_SIDE], COLOR_MASK
-    mov     [r12 + POS_EP], dl
+    pop     qword ptr [r12 + POS_SIDE]
     neg     eax
     cmp     eax, r15d
-    jl      .Ls_init_best
-    mov     ebp, eax
-    jmp     .Ls_ret_ebp
+    jge     .Ls_epi
 #endif
 .Ls_init_best:
-    mov     ebp, -30000
+    mov     ebp, -30000             /* -INF */
 
 .Ls_gen:
-    and     dword ptr [rsp + 0x40], 0
-    mov     eax, [g_ord + r13*4]
-    mov     [rsp + 0x48], eax
-    test    r14d, r14d
-    setle   byte ptr [rbx + G_CAPS]
     mov     rdi, r12
-    mov     esi, offset .Ls_collect
-    lea     rdx, [rsp + 0x40]
-    call    gen_legal
-    mov     byte ptr [rbx + G_CAPS], 0
-#if T1N1_F_REP
+    lea     rsi, [rsp + L_LIST]
+    xor     edx, edx
+    test    r14d, r14d
+    setle   dl
+    call    gen_moves
+    mov     [rsp + L_END], rax
+
+    mov     r12d, [rsp + L_ALPHA]
+    mov     r8d, [g_path + r13*4]
+    mov     [rsp + L_CONT], r8
+    lea     rdx, [rsp + L_LIST]
+.Ls_score:
+    cmp     rdx, [rsp + L_END]
+    jae     .Ls_scored
+    call    .Ls_key
+#if T1N1_F_HIST
+    movsx   edi, word ptr [rax*2 + g_hist]
+    add     eax, r8d
+    movsx   eax, word ptr [rax*2 + g_hist]
+    lea     edi, [rdi + rax + 0x5000]  /* quiet base */
+#else
+    mov     edi, 0x5000             /* quiet base */
+#endif
+    mov     esi, [rdx + CH_MOVE]
+    mov     eax, esi
+    shr     eax, 16
+    jz      2f
+    and     eax, 0x7ff              /* promo | victim type << 8 */
+    lea     edi, [rax*8 + 0xa000]   /* capture base, above any quiet */
+    mov     al, [rdx + rcx]
+    and     eax, 7
+    sub     edi, eax
+2:  cmp     esi, [rsp + L_TTM]
+    jne     3f
+    or      edi, -1
+3:  mov     [rdx + CH_SC], di
+    sub     rdx, -128
+    jmp     .Ls_score
+.Ls_scored:
+
     mov     rax, [rsp]
     call    .Lpush_rep
-#endif
-    mov     eax, [rsp + 0x44]
-    mov     [rsp + 0x20], rax       /* bm = l->ttm, i = 0 */
-    mov     r12d, [rsp + 0x10]      /* pos is dead; alpha lives in r12d */
+    mov     eax, [rsp + L_TTM]
+    mov     [rsp + L_BM], rax       /* bm = ttm, i = 0 */
 
 .Ls_mv_loop:
-    mov     ecx, [rsp + 0x40]
     xor     eax, eax
-    xor     edx, edx
+    lea     rdi, [rsp + L_LIST]
 .Ls_pick:
-    cmp     edx, ecx
+    cmp     rdi, [rsp + L_END]
     jae     .Ls_picked
-    cmp     [rsp + 0x54 + rdx*8], eax
+    cmp     [rdi + CH_SC], ax
     jbe     5f
-    mov     eax, [rsp + 0x54 + rdx*8]
-    mov     esi, edx
-5:  inc     edx
+    mov     ax, [rdi + CH_SC]
+    mov     rsi, rdi
+5:  sub     rdi, -128
     jmp     .Ls_pick
 .Ls_picked:
     test    eax, eax
     jz      .Ls_mv_done
-    and     dword ptr [rsp + 0x54 + rsi*8], 0
-    mov     eax, [rsp + 0x50 + rsi*8]
-    mov     [rsp + 0x28], eax
-    shl     esi, 7
-    lea     rdi, [rsp + 0x740 + rsi]
-    mov     [rsp + 0x38], rdi
+    and     word ptr [rsi + CH_SC], 0
+    mov     [rsp + L_CHILD], rsi
+    mov     rdi, rsi
+    call    attacked
+    test    eax, eax
+    jnz     .Ls_mv_loop
 
-    xor     edx, edx
+    mov     rdx, rdi
+    call    .Ls_key
+    shl     eax, 12                 /* row of g_hist */
+    mov     [g_path + 4 + r13*4], eax
+    mov     eax, [rdi + CH_MOVE]
+    mov     [rsp + L_MOVE], eax
+
+    lea     edx, [r14 - 1]
+    test    eax, 0xffff0000         /* capture or promotion */
+    jnz     .Ls_no_lmr
+    mov     ecx, [rsp + L_I]
+    jecxz   .Ls_no_lmr
+    cmp     dword ptr [rsp + L_CHECK], 0
+    jne     .Ls_no_lmr
+    cmp     ebp, -29000 + 64        /* -MATE + MAXPLY */
+    jle     1f
+    imul    eax, r14d, P_FUT_MARGIN
+    add     eax, [rsp + L_EVAL]
+    cmp     eax, r12d
+    jle     .Ls_mv_next
+1:
 #if T1N1_F_LMR
     cmp     r14d, P_LMR_MIN
     jl      .Ls_no_lmr
-    mov     ecx, [rsp + 0x24]
     cmp     ecx, P_LMR_MOVES
     jl      .Ls_no_lmr
-    test    eax, 0xffff0000
-    jnz     .Ls_no_lmr
-    cmp     dword ptr [rsp + 0x18], 0
-    jne     .Ls_no_lmr
-    mov     eax, ecx
-    .if P_LMR_DIV == 16
-    sar     eax, 4
-    .else
-    cdq
-    push    P_LMR_DIV
-    pop     rcx
-    idiv    ecx
-    .endif
-    lea     edx, [rax + 1]
-.Ls_no_lmr:
+    shr     ecx, 3                  /* LMR_DIV = 8 */
+    mov     eax, r14d
+    shr     eax, 3
+    add     eax, ecx
+    sub     edx, eax
+    dec     edx
 #endif
-    lea     ecx, [r14 - 1]
-    sub     ecx, edx
-    mov     [rsp + 0x2c], ecx
+.Ls_no_lmr:
+    mov     [rsp + L_D], edx
     mov     eax, r15d
 #if T1N1_F_PVS
-    cmp     dword ptr [rsp + 0x24], 0
+    cmp     dword ptr [rsp + L_I], 0
     je      6f
     lea     eax, [r12 + 1]
 6:
 #endif
-    mov     [rsp + 0x30], eax
+    mov     [rsp + L_A], eax
 
 .Ls_research:
-    mov     rdi, [rsp + 0x38]
-    mov     esi, [rsp + 0x30]
+    mov     rdi, [rsp + L_CHILD]
+    mov     esi, [rsp + L_A]
     neg     esi
     mov     edx, r12d
     neg     edx
-    mov     ecx, [rsp + 0x2c]
+    mov     ecx, [rsp + L_D]
     lea     r8d, [r13 + 1]
     call    search
     cmp     dword ptr [rbx + G_STOP], 0
@@ -1439,15 +1366,15 @@ search:
     cmp     eax, r12d
     jle     .Ls_got_s
     lea     ecx, [r14 - 1]
-    cmp     [rsp + 0x2c], ecx
+    cmp     [rsp + L_D], ecx
     jne     .Ls_full
-    cmp     [rsp + 0x30], r15d
+    cmp     [rsp + L_A], r15d
     je      .Ls_got_s
     cmp     eax, r15d
     jge     .Ls_got_s
 .Ls_full:
-    mov     [rsp + 0x30], r15d
-    mov     [rsp + 0x2c], ecx
+    mov     [rsp + L_A], r15d
+    mov     [rsp + L_D], ecx
     jmp     .Ls_research
 
 .Ls_got_s:
@@ -1457,62 +1384,81 @@ search:
 7:  cmp     eax, r12d
     jle     .Ls_mv_next
     mov     r12d, eax
-    mov     edx, [rsp + 0x28]
-    mov     [rsp + 0x20], edx
+    mov     edx, [rsp + L_MOVE]
+    mov     [rsp + L_BM], edx
     test    r13d, r13d
     jnz     8f
-    mov     [rbx + G_BEST], edx     /* best fully searched root move */
+    mov     [rbx + G_BEST], edx
 8:  cmp     eax, r15d
-    jl      .Ls_mv_next
-    test    edx, 0xffff0000
-    jnz     .Ls_mv_done
-    mov     [g_ord + r13*4], edx
-    mov     eax, r14d
-    imul    eax, eax
-    movzx   edx, dx
-    add     [g_ord + 260 + rdx*4], eax
-    jmp     .Ls_mv_done
-
+    jge     .Ls_cutoff
 .Ls_mv_next:
-    inc     dword ptr [rsp + 0x24]
+    inc     dword ptr [rsp + L_I]
     jmp     .Ls_mv_loop
 
-.Ls_mv_done:
-#if T1N1_F_REP
-    dec     dword ptr [rbx + G_NREP]
+.Ls_cutoff:
+#if T1N1_F_HIST
+    test    edx, 0xffff0000         /* capture or promotion */
+    jnz     .Ls_mv_done
+    test    r14d, r14d
+    jle     .Ls_mv_done
+    mov     esi, r14d
+    imul    esi, esi
+    shl     esi, 4                  /* 16 * depth^2 */
+    mov     ecx, P_HIST_MAX
+    cmp     esi, ecx
+    cmovg   esi, ecx
+    lea     rdx, [rsp + L_LIST]
+.Ls_hist:
+    cmp     rdx, [rsp + L_END]
+    jae     .Ls_mv_done
+    cmp     dword ptr [rdx + CH_MOVE + 2], 0    /* promo, captured, sc all 0: searched quiet */
+    jne     2f
+    mov     edi, esi
+    cmp     rdx, [rsp + L_CHILD]
+    je      1f
+    neg     edi
+1:  call    .Ls_key
+    call    .Ls_bump
+    add     eax, [rsp + L_CONT]
+    call    .Ls_bump
+2:  sub     rdx, -128
+    jmp     .Ls_hist
 #endif
-    cmp     ebp, -30000
+
+.Ls_mv_done:
+    dec     dword ptr [rbx + G_NREP]
+    cmp     ebp, -30000             /* -INF */
     jne     9f
     xor     ebp, ebp
-    cmp     dword ptr [rsp + 0x18], 0
+    cmp     dword ptr [rsp + L_CHECK], 0
     je      9f
-    lea     ebp, [r13 - 29000]
+    lea     ebp, [r13 - 29000]      /* ply - MATE */
 9:  cmp     dword ptr [rbx + G_STOP], 0
     jne     .Ls_ret_zero
 #if T1N1_F_TT
-    mov     rax, [rsp + 0x08]
+    mov     rax, [rsp + L_TT]
     mov     edx, [rsp]
     mov     [rax], edx
-    mov     edx, [rsp + 0x20]
-    mov     [rax + 4], edx
-    mov     [rax + 8], bp
+    mov     edx, [rsp + L_BM]
+    mov     [rax + 4], edx          /* TTEntry.move */
+    mov     [rax + 8], bp           /* score */
     mov     edx, r14d
-    sub     edx, [rsp + 0x18]       /* depth - inchk */
-    mov     [rax + 10], dl
-    cmp     ebp, [rsp + 0x14]
+    sub     edx, [rsp + L_CHECK]
+    mov     [rax + 10], dl          /* depth */
+    cmp     ebp, [rsp + L_ALPHA0]
     setg    cl
     cmp     ebp, r15d
     jge     10f
     or      cl, 2
-10: mov     [rax + 11], cl
+10: mov     [rax + 11], cl          /* flag */
 #endif
 .Ls_ret_ebp:
-    mov     eax, ebp
+    xchg    eax, ebp
     jmp     .Ls_epi
 .Ls_ret_zero:
     xor     eax, eax
 .Ls_epi:
-    add     rsp, 0x7540
+    add     rsp, L_SIZE
     pop     r15
     pop     r14
     pop     r13

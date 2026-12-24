@@ -4,7 +4,7 @@
 
 #define g_pos (G->pos)
 
-/* The slack keeps short look-ahead (e.g. a move's 5th char) in bounds. */
+/* Slack: a move's 5th character may be read past the end. */
 __attribute__((used)) char g_line[LINE_MAX + 8];
 
 #if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
@@ -44,8 +44,7 @@ static void cmd_position(const char *s)
         return;
     }
 
-    /* The first next_word() skips "moves"; replay stops at the first move
-     * that is not legal. */
+    /* The first next_word() skips "moves". */
     engine_clear_rep();
     do {
         engine_push_rep(&g_pos);
@@ -273,8 +272,7 @@ new_game:
             continue;
         }
 #endif
-        /* Dispatch on the first letter (uci/ucinewgame differ in the 4th);
-         * unknown commands fall through. */
+        /* First letter only; uci/ucinewgame differ in the 4th. */
         switch (*cmd) {
         case 'u':
             if (cmd[3] > ' ') {

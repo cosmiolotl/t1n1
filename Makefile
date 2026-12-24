@@ -5,9 +5,10 @@ LICHESS_DIR    := packages/lichess
 CLOUDFLARE_DIR := packages/cloudflare
 TRAIN_DIR      := packages/train
 ENGINE_BIN     := $(ENGINE_DIR)/build/t1n1
+LICHESS_BIN    := $(LICHESS_DIR)/build/t1n1-lichess
 QR_OUT_DIR     := dist/qr
 
-.PHONY: all build size qr decode-qr tournament lichess lichess-check cloudflare-deploy tune-build train-build test verify-e2e clean
+.PHONY: all build size qr decode-qr tournament lichess-engine lichess lichess-check cloudflare-deploy tune-build train-build test verify-e2e clean
 
 all: build qr
 
@@ -26,15 +27,17 @@ decode-qr:
 tournament: build
 	npm --prefix $(TOURNAMENT_DIR) start
 
-lichess: build
-	node $(LICHESS_DIR)/src/cli.mjs
+lichess-engine:
+	$(MAKE) -C $(LICHESS_DIR)
 
-lichess-check: build
-	node $(LICHESS_DIR)/src/cli.mjs --check
+lichess: lichess-engine
+	T1N1_ENGINE=$(abspath $(LICHESS_BIN)) node $(LICHESS_DIR)/src/cli.mjs
 
-# Builds the container image with Docker and deploys the Worker (needs `wrangler login`).
-# Depends on qr so /qr always encodes the engine the container ships.
-cloudflare-deploy: qr
+lichess-check: lichess-engine
+	T1N1_ENGINE=$(abspath $(LICHESS_BIN)) node $(LICHESS_DIR)/src/cli.mjs --check
+
+# /qr encodes the shipped engine; the container runs the patched one.
+cloudflare-deploy: qr lichess-engine
 	npm --prefix $(CLOUDFLARE_DIR) ci --no-audit --no-fund
 	npm --prefix $(CLOUDFLARE_DIR) run deploy
 
@@ -44,7 +47,7 @@ tune-build:
 train-build:
 	$(MAKE) -C $(TRAIN_DIR) build
 
-test:
+test: lichess-engine
 	$(MAKE) -C $(ENGINE_DIR) test
 	npm --prefix $(TOURNAMENT_DIR) test
 	npm --prefix $(LICHESS_DIR) test
@@ -57,5 +60,6 @@ verify-e2e: build qr decode-qr
 
 clean:
 	$(MAKE) -C $(ENGINE_DIR) clean
+	$(MAKE) -C $(LICHESS_DIR) clean
 	$(MAKE) -C $(TRAIN_DIR) clean
 	rm -rf dist

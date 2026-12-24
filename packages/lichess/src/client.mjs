@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const STREAM_IDLE_MS = 45_000; // Lichess sends a keepalive newline every few seconds
+const STREAM_IDLE_MS = 45_000; // Lichess sends keepalive newlines
 
 export class LichessError extends Error {
   constructor(message, status = 0, retryAfterMs = null) {

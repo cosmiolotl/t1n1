@@ -6,12 +6,12 @@ lichess:
   url: https://lichess.org
 
 engine:
-  path: ../engine/build/t1n1 # relative to this file
+  path: build/t1n1-lichess # relative to this file; `make lichess` always runs this build
   args: []
 
 challenges:
   concurrency: 1 # max simultaneous games (1-32)
-  variants: [standard, fromPosition]
+  variants: [standard, fromPosition] # fromPosition needs t1n1-lichess
   speeds: [bullet, blitz, rapid, classical] # also: ultraBullet, correspondence
   rated: true # accept rated challenges
   casual: true # accept casual challenges

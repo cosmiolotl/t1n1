@@ -1,8 +1,5 @@
-/*
- * One negamax doubles as quiescence search.  gen_legal() applies each move in
- * place, so a node copies every legal child Position into a per-ply list and
- * searches the copies best-first: no make/unmake.
- */
+/* No make/unmake: gen_moves() writes whole child positions.  Legality is tested
+ * only when a move is picked. */
 #include "engine.h"
 #if !defined(T1N1_TUNE) && !defined(T1N1_HOST)
 #define T1N1_EVAL_ASM 1
@@ -36,15 +33,16 @@ typedef struct {
     short score;
     s8  depth;
     u8  flag;
-    u32 pad;      /* 16-byte stride for power-of-2 indexing; .bss is free */
+    u32 pad;      /* 16-byte stride: index by shift */
 } TTEntry;
 
-__attribute__((used, section(".g_tt"))) TTEntry g_tt[1 << TT_BITS];
+/* [0] = plain history, otherwise [piece << 7 | to of the previous move].
+ * Both tables are reserved in movegen.S: GCC would write them to the file. */
+extern short g_hist[4096][4096];
+extern TTEntry g_tt[1 << TT_BITS];
 
-__attribute__((used)) struct {
-    u32 killer[MAXPLY + 1];
-    u32 hist[0x7800];
-} g_ord;
+__attribute__((used)) u32 g_path[MAXPLY + 2];
+__attribute__((used)) Child g_list[256];
 
 __attribute__((used)) u64 g_rep[8192];
 
@@ -59,20 +57,6 @@ _Static_assert(__builtin_offsetof(Globals, stop)  == 0x8c, "stop offset");
 _Static_assert(__builtin_offsetof(Globals, nrep)  == 0x90, "nrep offset");
 #endif
 
-typedef struct {
-    unsigned n;
-    u32 ttm, killer;
-    /* A zero ordering score marks a searched move. */
-    struct { u32 mv, sc; } moves[MAXMOVES];
-    Position kid[MAXMOVES];
-} MoveList;
-
-#ifdef T1N1_GLOBALS
-/* linker/payload.ld puts g_caps_only right after g_globals, so it too is
- * reached through a constant address. */
-#undef g_caps_only
-#define g_caps_only (*(u8 *)(G + 1))
-#endif
 #define g_start    (G->start)
 #define g_hard     (G->hard)
 #define g_best     (G->best)
@@ -86,8 +70,7 @@ static int elapsed(void)
     return (int)((u32)now_ms() - g_start);
 }
 
-/* from | to << 8 | promo << 16 | captured << 24: u >> 16 flags captures and
- * promotions. */
+/* u >> 16 != 0: capture or promotion */
 static inline u32 mv_u(Move m)
 {
     union { Move m; u32 u; } x = { m };
@@ -102,7 +85,6 @@ static inline Move u_mv(u32 u)
 #endif
 
 #ifdef T1N1_EVAL_ASM
-/* In movegen.S; only weights are here. */
 __attribute__((used, aligned(1), section(".eval_w")))
 const s8 g_eval_w[EVAL_NUM_PARAMS] = { EVAL_INIT };
 #else
@@ -115,7 +97,7 @@ int evaluate(const Position *pos)
 #endif
 
 #if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
-/* Hashes the raw Position words instead of keeping Zobrist keys. */
+/* Hashes the raw Position words: no Zobrist keys. */
 __attribute__((used, noinline)) u64 pos_hash(const Position *pos)
 {
     typedef u16 __attribute__((may_alias, aligned(1))) u16a;
@@ -126,41 +108,24 @@ __attribute__((used, noinline)) u64 pos_hash(const Position *pos)
     return h;
 }
 
-static int collect(Position *kid, Move m, void *ctx)
+static unsigned hist_key(const Child *c)
 {
-    MoveList *l = ctx;
-    u32 u = mv_u(m), s = 1;
+    return c->p.board[c->m.to] << 7 | c->m.to;
+}
 
-#if T1N1_F_HIST
-    s += g_ord.hist[(u16)u] >> 4; /* keep history below the killer on long clocks */
-#endif
-#if T1N1_F_KILLER
-    if (u == l->killer)
-        s = 1 << 29;
-#endif
-    /* Rank captures and promotions above killers. The mask keeps the
-     * victim type and promotion, discarding colour and castling flags.
-     * Break ties in favour of the cheaper piece on the destination. */
-    if (u >> 16)
-        s = (1u << 29) + ((u >> 16) & 0x7ff) * 8 - (kid->board[m.to] & 7);
-#if T1N1_F_TT
-    if (u == l->ttm)
-        s = ~0u;
-#endif
-    l->moves[l->n].mv = u;
-    l->moves[l->n].sc = s;
-    memcpy(&l->kid[l->n++], kid, sizeof *kid);
-    return 0;
+static void hist_add(short *h, int b)
+{
+    *h += b - ((*h * __builtin_abs(b)) >> 13);
 }
 
 static int search(Position *pos, int alpha, int beta, int depth, int ply)
 {
-    MoveList ml, *l = &ml;
+    Child list[256], *end, *c;
     u64 h = pos_hash(pos);
-    int a0 = alpha, inchk = 0, best, i;
-    u32 bm = 0;
+    int a0 = alpha, inchk, best, eval, i;
+    u32 bm = 0, ttm = 0;
 
-    /* A timeout can only stop the search after we have a legal root move. */
+    /* g_best stays 0 until a legal root move exists, so the stop waits for one. */
     if ((!(++g_nodes & 1023) && elapsed() > g_hard)
 #ifdef T1N1_TUNE
         || g_nodes > g_maxnodes
@@ -168,39 +133,33 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
        )
         g_stop = g_best;
 
-#if T1N1_F_REP
-    if (ply)
+    if (T1N1_F_REP && ply)
         for (i = 0; i < g_nrep; i++)
             if (g_rep[i] == h)
                 return 0;
-#endif
 
-    /* Probe before check detection; TT depths exclude the check extension,
-     * which is implicit for a given position. */
-    l->ttm = 0;
-#if T1N1_F_TT
+    /* TT depths exclude the check extension: probe before in_check(). */
     TTEntry *e = &g_tt[h >> (64 - TT_BITS)];
-    if (e->key == (u32)h) {
+    if (T1N1_F_TT && e->key == (u32)h) {
         int s = e->score;
-        l->ttm = e->move;
-        /* flag bit 0 = lower bound, bit 1 = upper bound: OR in the bound the
-         * score satisfies and require 3. */
+        ttm = e->move;
+        /* flag bit 0 = lower bound, bit 1 = upper: OR in the one s satisfies,
+         * 3 = usable. */
         if (ply && e->depth >= depth
             && (e->flag | (s >= beta ? 2 : s <= alpha)) == 3)
             return s;
     }
-#endif
 
-    /* Never stand pat in check, even past the horizon, so mates are seen. */
+    /* Extends checks past the horizon too: no stand pat in check. */
     if (depth < 0)
         depth = 0;
     depth += inchk = in_check(pos);
 
-    /* Without a hash move, spend one fewer ply on this poorly ordered node.
-     * The effective depth, excluding the check extension, goes into the TT. */
-    if (depth >= 4 && !l->ttm)
+    if (T1N1_F_TT && depth >= 4 && !ttm)
         depth--;
-    best = evaluate(pos);
+    best = eval = evaluate(pos);
+    if (T1N1_F_TT && e->key == (u32)h && e->flag & (e->score > best ? 1 : 2))
+        best = eval = e->score;
     if (ply >= MAXPLY)
         return best;
 
@@ -210,17 +169,14 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
         if (best > alpha)
             alpha = best;
     } else {
-        /* Not at the root (beta = INF) nor when defending against mate. */
         if (!inchk && beta > -MATE + MAXPLY && best >= beta) {
-#if T1N1_F_RFP
-            if (depth <= P(RFP_DEPTH) && best - P(RFP_MARGIN) * depth >= beta)
+            if (T1N1_F_RFP && depth <= P(RFP_DEPTH) && best - P(RFP_MARGIN) * depth >= beta)
                 return best;
-#endif
-#if T1N1_F_NMP
-            if (depth >= P(NMP_MIN)) {
+            if (T1N1_F_NMP && depth >= P(NMP_MIN)) {
                 u8 ep = pos->ep;
                 pos->side ^= COLOR_MASK;
                 pos->ep = NO_SQUARE;
+                g_path[ply + 1] = 0;
                 int s = -search(pos, -beta, 1 - beta,
                                 depth - P(NMP_BASE) - (int)((u32)depth / (u32)P(NMP_DIV)), ply + 1);
                 pos->side ^= COLOR_MASK;
@@ -228,40 +184,49 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
                 if (s >= beta)
                     return s;
             }
-#endif
         }
         best = -INF;
     }
 
-    l->n = 0;
-    l->killer = g_ord.killer[ply];
-    g_caps_only = depth <= 0;
-    gen_legal(pos, collect, l);
-    g_caps_only = 0;
+    end = gen_moves(pos, list, depth <= 0);
+    short *cont = g_hist[g_path[ply]];
+    for (c = list; c < end; c++) {
+        u32 u = mv_u(c->m);
+        unsigned k = hist_key(c);
+        int s = 0x5000 + (T1N1_F_HIST ? g_hist[0][k] + cont[k] : 0);
 
-#if T1N1_F_REP
+        /* 0x7ff keeps the promotion and victim type, drops its colour and UNMOVED. */
+        if (u >> 16)
+            s = 0xa000 + ((u >> 16) & 0x7ff) * 8 - (c->p.board[c->m.to] & 7);
+        if (u == ttm)
+            s = 0xffff;
+        c->sc = (u16)s;
+    }
+
     g_rep[g_nrep++] = h;
-#endif
     for (i = 0;; i++) {
-        unsigned j = 0;
-        int s = 0, r = 0;
-        u32 bs = 0;
-        for (unsigned k = 0; k < l->n; k++)
-            if (l->moves[k].sc > bs)
-                bs = l->moves[k].sc, j = k;
-        if (!bs)
-            break;
-        l->moves[j].sc = 0;
-        u32 m = l->moves[j].mv;
-        Position *c = &l->kid[j];
+        int s = 0;
+        do {
+            unsigned bs = 0;
+            for (Child *k = list; k < end; k++)
+                if (k->sc > bs)
+                    bs = k->sc, c = k;
+            if (!bs)
+                goto done;
+            c->sc = 0;
+        } while (attacked(&c->p));
 
-#if T1N1_F_LMR
-        if (depth >= P(LMR_MIN) && i >= P(LMR_MOVES) && !(m >> 16) && !inchk)
-            r = 1 + i / P(LMR_DIV);
-#endif
-        int d = depth - 1 - r, a = i && T1N1_F_PVS ? alpha + 1 : beta;
+        u32 m = mv_u(c->m);
+        int d = depth - 1, a = i && T1N1_F_PVS ? alpha + 1 : beta;
+        g_path[ply + 1] = hist_key(c);
+        if (!(m >> 16) && i && !inchk) {
+            if (best > -MATE + MAXPLY && eval + P(FUT_MARGIN) * depth <= alpha)
+                continue;
+            if (T1N1_F_LMR && depth >= P(LMR_MIN) && i >= P(LMR_MOVES))
+                d -= 1 + i / P(LMR_DIV) + depth / P(LMR_DIV);
+        }
         for (;;) {
-            s = -search(c, -a, -alpha, d, ply + 1);
+            s = -search(&c->p, -a, -alpha, d, ply + 1);
             if (s <= alpha || (d == depth - 1 && (a == beta || s >= beta)))
                 break;
             a = beta;
@@ -277,84 +242,79 @@ static int search(Position *pos, int alpha, int beta, int depth, int ply)
             if (!ply)
                 g_best = m;
             if (s >= beta) {
-                if (!(m >> 16)) {
-                    g_ord.killer[ply] = m;
-                    g_ord.hist[(u16)m] += depth * depth;
-                }
+                if (!T1N1_F_HIST || m >> 16 || depth <= 0)
+                    break;
+                /* sc == 0: already searched */
+                int b = depth * depth * 16;
+                if (b > P(HIST_MAX))
+                    b = P(HIST_MAX);
+                for (Child *k = list; k < end; k++)
+                    if (!(mv_u(k->m) >> 16) && !k->sc) {
+                        hist_add(&g_hist[0][hist_key(k)], k == c ? b : -b);
+                        hist_add(&cont[hist_key(k)], k == c ? b : -b);
+                    }
                 break;
             }
         }
     }
-#if T1N1_F_REP
+done:
     g_nrep--;
-#endif
     if (best == -INF)
         best = inchk ? ply - MATE : 0;
     if (g_stop)
         return 0;
+    if (!T1N1_F_TT)
+        return best;
 
-#if T1N1_F_TT
     e->key = (u32)h;
-    e->move = bm ? bm : l->ttm;
+    e->move = bm ? bm : ttm;
     e->score = (short)best;
     e->depth = (s8)(depth - inchk);
     e->flag = (best > a0) | (best < beta) << 1;
-#else
-    (void)a0;
-    (void)bm;
-#endif
     return best;
 }
 
 Move engine_search(Position *pos, const SearchLimits *lim, int *out_score)
 {
-    /* wtime/winc and btime/binc sit at GO_SLOT slots 9/11 and 3/1. */
-    int white = pos->side == WHITE, slot = white ? 9 : 3;
-    u32 left = ((const u32 *)lim)[slot];
-    int soft = INT_MAX, maxd = (int)lim->depth, score = 0;
-    int div = P(TM_SOFT_DIV);
+    /* lim as u32[]: wtime 9, winc 11, btime 3, binc 1 */
+    int slot = pos->side == WHITE ? 9 : 3;
+    u32 left = ((const u32 *)lim)[slot], inc = ((const u32 *)lim)[slot ^ 2];
+    int maxd = MAXPLY, score = 0, div = P(TM_SOFT_DIV);
 
     g_start = (u32)now_ms();
-    g_hard = INT_MAX;
 #ifdef T1N1_TUNE
     g_maxnodes = lim->nodes ? lim->nodes : (u64)-1;
     if (lim->movestogo && (int)lim->movestogo < div)
         div = (int)lim->movestogo;
 #endif
-    /* movetime T becomes a clock whose hard limit is T. */
-    if (lim->movetime) {
-        left = lim->movetime * P(TM_HARD_DIV);
-        div = 1;
-    }
-    if (left) {
-        g_hard = (int)(left / P(TM_HARD_DIV)) - P(TM_OVERHEAD);
-        int inc = (int)((const u32 *)lim)[slot ^ 2];
-        soft = g_hard / div
-#if !defined(T1N1_TUNE)
-               + (P(TM_INC_PCT) == 75 ? (inc * 3) >> 2 : inc * P(TM_INC_PCT) / 100);
-#else
-               + inc * P(TM_INC_PCT) / 100;
-#endif
-    } else if (!maxd
+    g_hard = left ? (int)(left / P(TM_HARD_DIV)) - P(TM_OVERHEAD) : 0;
+    int soft = g_hard / div + (int)(inc * P(TM_INC_PCT) / 100);
+    if (!g_hard) {
+        soft = g_hard = lim->movetime ? (int)lim->movetime : INT_MAX;
+        if (!lim->movetime
 #ifdef T1N1_TUNE
-               && !lim->nodes
+            && !lim->nodes
 #endif
-              ) {
-        maxd = P(BARE_DEPTH);
+           )
+            maxd = P(BARE_DEPTH);
     }
-    if (!maxd)
-        maxd = MAXPLY;
+    if (lim->depth)
+        maxd = (int)lim->depth;
 
     g_best = 0;
     g_stop = 0;
     g_nodes = 0;
-    memset(&g_ord, 0, sizeof g_ord);
 
     for (int d = 1; d <= maxd; d++) {
-        int s = search(pos, -INF, INF, d, 0);
-        if (g_stop)
-            break;
-        score = s;
+        /* On a miss, recentre on the new score and widen. */
+        for (int w = P(ASP_MARGIN);; w <<= P(ASP_SHIFT)) {
+            int s = search(pos, score - w, score + w, d, 0), miss = s - score;
+            if (g_stop)
+                goto stop;
+            score = s;
+            if (miss > -w && miss < w)
+                break;
+        }
 #if defined(T1N1_TUNE) && !defined(T1N1_HOST)
         if (!G->quiet) {
             char buf[8];
@@ -362,7 +322,7 @@ Move engine_search(Position *pos, const SearchLimits *lim, int *out_score)
             out_str("info depth ");
             out_num(d);
             out_str(" score cp ");
-            out_num(s);
+            out_num(score);
             out_str(" nodes ");
             out_num((long)g_nodes);
             out_str(" time ");
@@ -374,6 +334,7 @@ Move engine_search(Position *pos, const SearchLimits *lim, int *out_score)
         if (elapsed() >= soft)
             break;
     }
+stop:
     if (out_score)
         *out_score = score;
     return u_mv(g_best);
@@ -389,6 +350,7 @@ Move engine_choose_move(Position *pos)
 void engine_new_game(void)
 {
     memset(g_tt, 0, sizeof g_tt);
+    memset(g_hist, 0, sizeof g_hist);
     g_nrep = 0;
 }
 
@@ -397,8 +359,7 @@ void engine_clear_rep(void)
     g_nrep = 0;
 }
 
-/* No bounds check: a 32 KB `position` line holds ~6500 moves, plus at most
- * MAXPLY + 1 for the search path. */
+/* Unchecked: a 32 KB line holds ~6500 moves, g_rep 8192. */
 void engine_push_rep(const Position *pos)
 {
     g_rep[g_nrep++] = pos_hash(pos);

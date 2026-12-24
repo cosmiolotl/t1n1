@@ -57,8 +57,7 @@ static const s8 g_eval_w[EVAL_NUM_PARAMS]
      acc[1] += g_eval_w[(idx) + EVAL_HALF_PARAMS] * (c))
 #endif
 
-/* The score grows as the kings approach, so the winning side brings its king up.
- * Kings on e1 and e8 are 0x70 apart and leave it unchanged. */
+/* Scales the score up as the kings approach; kings on e1/e8 (0x70) are neutral. */
 #define EVAL_GAP_ONE 1024
 
 static inline int eval_scale(int gap)
@@ -101,7 +100,6 @@ static const s8 *const EVAL_DIRS[4] = {
     EVAL_DIRS_N, EVAL_DIRS_B, EVAL_DIRS_R, EVAL_DIRS_Q
 };
 
-/* King moves to a square on an empty board (Chebyshev distance). */
 static inline int eval_distance(int a, int b)
 {
     int ranks = __builtin_abs((a >> 4) - (b >> 4));
@@ -109,7 +107,6 @@ static inline int eval_distance(int a, int b)
     return ranks > files ? ranks : files;
 }
 
-/* Returns the phase and sets *gap to the difference of the 0x88 king squares. */
 static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
 {
     const u8 *b = pos->board;
@@ -155,8 +152,6 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
                 EVAL_ADD(EVAL_I_PASS + rank - 1, c);
                 if (!b[sq + step])
                     EVAL_ADD(EVAL_I_PASS_FREE + rank - 1, c);
-                /* From the fourth rank, compare how quickly each king can
-                 * reach the square in front of the passer. */
                 if (rank >= 3) {
                     int own = eval_distance(king[is_b], sq + step);
                     int opp = eval_distance(king[!is_b], sq + step);
@@ -200,7 +195,6 @@ static inline int eval_terms(const Position *pos, EVAL_ACC *acc, int *gap)
                         break;
                 }
             }
-            /* Round to pairs of safe squares, or groups of four for queens. */
             int m = t == 5 ? (mob + 2) / 4 : (mob + 1) / 2;
             if (m)
                 EVAL_ADD(EVAL_I_MOB + (t - 2), c * m);

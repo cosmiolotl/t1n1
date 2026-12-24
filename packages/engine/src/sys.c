@@ -1,17 +1,14 @@
 #include "sys.h"
 
 #if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
-/* Enter C by a call so the kernel's 16-byte aligned stack gains the ABI
- * return address slot. */
+/* The call pushes the return slot the ABI expects: the kernel enters 16-byte aligned. */
 __asm__(".section .text._start,\"ax\",@progbits\n"
         ".globl _start\n"
         "_start: call main\n"
         ".previous\n");
 #endif
 
-/* `used`: GCC may emit calls to these after LTO decided what is referenced.
- * rep movsb/stosb are the smallest form and, with ERMS, fast enough to clear
- * the 48 MB transposition table. */
+/* `used`: GCC emits calls to these after LTO has dropped them. */
 __attribute__((used)) void *memcpy(void *dst, const void *src, usize n)
 {
     void *d = dst;

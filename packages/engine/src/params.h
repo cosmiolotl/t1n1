@@ -9,46 +9,46 @@
     X(NMP_DIV,      4,   2,  12, 1,   0.002) \
     X(LMR_MIN,      3,   2,   8, 1,   0.002) \
     X(LMR_MOVES,    3,   1,  12, 1,   0.002) \
-    X(LMR_DIV,     16,   2,  24, 1,   0.002) \
+    X(LMR_DIV,      8,   2,  24, 1,   0.002) \
+    X(FUT_MARGIN, 100,  20, 300, 10,  0.002) \
+    X(HIST_MAX,  1600, 200,4000, 100, 0.002) \
+    X(ASP_MARGIN,  30,   5, 200, 10,  0.002) \
+    X(ASP_SHIFT,    4,   1,   6, 1,   0.002) \
     X(BARE_DEPTH,   4,   1,  12, 1,   0.002)
 
 #define T1N1_TIME_PARAMS(X) \
     X(TM_OVERHEAD,  0,   0, 200, 5,   0.002) \
-    X(TM_SOFT_DIV,  6,   1,  20, 1,   0.002) \
-    X(TM_INC_PCT,  60,   0, 100, 8,   0.002) \
+    X(TM_SOFT_DIV,  8,   1,  20, 1,   0.002) \
+    X(TM_INC_PCT,  50,   0, 100, 8,   0.002) \
     X(TM_HARD_DIV, 16,   2,  40, 1,   0.002)
 
 #ifndef T1N1_F_TT
-#define T1N1_F_TT     1
+#define T1N1_F_TT   1
 #endif
 #ifndef T1N1_F_PVS
-#define T1N1_F_PVS    1
+#define T1N1_F_PVS  1
 #endif
 #ifndef T1N1_F_RFP
-#define T1N1_F_RFP    1
+#define T1N1_F_RFP  1
 #endif
 #ifndef T1N1_F_REP
-#define T1N1_F_REP    1
-#endif
-#ifndef T1N1_F_KILLER
-#define T1N1_F_KILLER 1
+#define T1N1_F_REP  1
 #endif
 #ifndef T1N1_F_HIST
-#define T1N1_F_HIST   1
+#define T1N1_F_HIST 1
 #endif
 #ifndef T1N1_F_NMP
-#define T1N1_F_NMP    1
+#define T1N1_F_NMP  1
 #endif
 #ifndef T1N1_F_LMR
-#define T1N1_F_LMR    1
+#define T1N1_F_LMR  1
 #endif
 
 /* BEGIN t1n1-train eval */
-/* Phase-major s8 tables. Material order P, K, N, B, R, Q.
- * Extras are tempo and bishop pair. POS holds king shield, passer king
- * distance, passer neighbours, pawn attacks, threats and pawn support.
- * Rows run from the home rank up.
- * P and K use files a..h, N/B/R/Q use a..d mirrored about the centre. */
+/* s8 tables. Material order P, K, N, B, R, Q, tempo, bishop pair
+ * POS has king shield, passer king  distance, passer neighbours, pawn attacks, 
+ * threats and pawn support.
+ * Rows run from the home rank up, P/K use a..h, N/B/R/Q use a..d */
 #define EVAL_STEP 8
 #define EVAL_MAT_MG 10, 0, 47, 49, 62, 127
 #define EVAL_EXTRA_MG 4, 5

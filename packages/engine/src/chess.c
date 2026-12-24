@@ -1,9 +1,11 @@
 #include "chess.h"
 
+#if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
 __attribute__((used, aligned(1))) const char START_FEN[] =
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq";
+#endif
 
-/* Index i encodes piece i + 8: WHITE|type for 1..7, BLACK|type for 10..15. */
+/* index + 8 = piece code */
 __attribute__((used, aligned(1))) const char PIECE_CHARS[] = ".P.KNBRQ..pknbrq";
 
 #if defined(T1N1_TUNE) || defined(T1N1_HOST)
@@ -20,7 +22,9 @@ const char *next_word(const char *s)
         s++;
     return skip_spaces(s);
 }
+#endif
 
+#if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
 const char *pos_set_fen(Position *pos, const char *s)
 {
     int sq = 0x70;
@@ -41,7 +45,7 @@ const char *pos_set_fen(Position *pos, const char *s)
     s = skip_spaces(s);
     pos->side = *s == 'b' ? BLACK : WHITE;
 
-    /* ASCII bits: 32 = lowercase (black), 2 = K/k (h-file rook). */
+    /* ASCII bits: 32 = lowercase (black), 2 = K/k (h-file rook) */
     for (s = next_word(s); *s > ' '; s++) {
         if (*s > '-') {
             u8 *b = pos->board + (*s & 32 ? 0x70 : 0);
@@ -61,12 +65,12 @@ const char *pos_set_fen(Position *pos, const char *s)
         s = next_word(s);
     return s;
 }
-#endif
 
 void pos_startpos(Position *pos)
 {
     pos_set_fen(pos, START_FEN);
 }
+#endif
 
 #if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
 int match_uci_cb(Position *pos, Move m, void *ctx)
@@ -76,7 +80,6 @@ int match_uci_cb(Position *pos, Move m, void *ctx)
     char buf[8];
     int j = 0;
 
-    /* Match the input against each legal move's spelling */
     move_to_uci(m, buf);
     while (s[j] == buf[j])
         j++;
@@ -98,5 +101,25 @@ static int match_move_cb(Position *pos, Move m, void *ctx)
 int make_move(Position *pos, Move m)
 {
     return gen_legal(pos, match_move_cb, &m);
+}
+#endif
+
+#if defined(T1N1_TUNE) || defined(T1N1_PERFT) || defined(T1N1_HOST)
+/* cb returns 0 = undo, continue; 1 = undo, stop; 2 = keep, stop. */
+int gen_legal(Position *pos, MoveCb cb, void *ctx)
+{
+    Child list[256], *end = gen_moves(pos, list, 0);
+    Position old = *pos;
+    int r = 0;
+
+    for (Child *c = list; c < end && !r; c++) {
+        if (attacked(&c->p))
+            continue;
+        *pos = c->p;
+        r = cb(pos, c->m, ctx);
+        if (r != 2)
+            *pos = old;
+    }
+    return r != 0;
 }
 #endif

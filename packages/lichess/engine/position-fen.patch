@@ -1,0 +1,152 @@
+--- a/src/movegen.S
++++ b/src/movegen.S
+@@ -706,6 +706,108 @@
+     ret
+ 
+ #if !defined(T1N1_PERFT)
++/* rsi = FEN; returns rsi past its last field. */
++.Lpos_fen:
++    push    rbx
++    mov     rdi, r15
++    mov     ebx, edi
++    xor     eax, eax
++    push    122                     /* sizeof(Position) */
++    pop     rcx
++    rep     stosb
++
++    call    .Lskip_sp
++    push    0x70                    /* a8 */
++    pop     rdx
++.Lf_board:
++    lodsb
++    cmp     al, ' '
++    jle     .Lf_side
++    cmp     al, '/'
++    jne     2f
++    sub     edx, 0x18               /* sq is 8 past file a after a full rank */
++    jmp     .Lf_board
++2:
++    mov     edi, offset PIECE_CHARS + 1
++    push    15                      /* sizeof PIECE_CHARS - 2 */
++    pop     rcx
++    repne   scasb
++    je      3f
++    sub     al, '0'
++    cmp     al, 9
++    jae     .Lf_board
++    add     edx, eax
++    jmp     .Lf_board
++3:
++    test    dl, 0x88
++    jnz     .Lf_board
++    mov     al, 23
++    sub     al, cl                  /* 15 - rcx = index, + 8 = piece code */
++    mov     [rbx + rdx], al
++    inc     edx
++    jmp     .Lf_board
++
++.Lf_side:
++    dec     esi
++    call    .Lskip_sp
++    mov     al, 8                   /* WHITE */
++    cmp     byte ptr [rsi], 'b'
++    jne     4f
++    mov     al, 16                  /* BLACK */
++4:
++    mov     [rbx + POS_SIDE], al
++
++    call    .Lnext_w
++.Lf_castle:
++    lodsb
++    cmp     al, ' '
++    jle     .Lf_ep
++    cmp     al, '-'
++    jle     .Lf_castle
++    mov     edx, ebx
++    test    al, 32                  /* lowercase: black */
++    jz      5f
++    add     edx, 0x70               /* rank 8 */
++5:
++    xor     ecx, ecx
++    test    al, 2                   /* K/k: h-file rook */
++    jz      6f
++    mov     cl, 7                   /* h file */
++6:
++    mov     al, [rdx + 4]           /* e file */
++    and     al, 7
++    cmp     al, KING
++    jne     .Lf_castle
++    mov     al, [rdx + rcx]
++    and     al, 7
++    cmp     al, 6                   /* ROOK */
++    jne     .Lf_castle
++    or      byte ptr [rdx + 4], UNMOVED
++    or      byte ptr [rdx + rcx], UNMOVED
++    jmp     .Lf_castle
++
++.Lf_ep:
++    dec     esi
++    call    .Lskip_sp
++    mov     al, NO_SQUARE
++    cmp     byte ptr [rsi], '-'
++    jle     7f
++    mov     al, [rsi + 1]
++    shl     al, 4
++    add     al, [rsi]
++    sub     al, 0x71                /* 0x71 = ('1' << 4) + 'a' mod 256 */
++7:
++    mov     [rbx + POS_EP], al
++
++.Lf_tail:
++    call    .Lnext_w
++    mov     al, [rsi]
++    sub     al, '0'
++    cmp     al, 10
++    jb      .Lf_tail
++    pop     rbx
++    ret
++
+ /* rbx = g_globals + 0x7c throughout: hot globals within disp8 */
+ #define T1N1_EQU(N, d, lo, hi, c, r) .equ P_##N, d ;
+ T1N1_SEARCH_PARAMS(T1N1_EQU)
+@@ -801,9 +903,14 @@
+     jne     .Lu_read_loop
+ 
+ .Lu_pos:
+-    call    .Lpos_start             /* `position fen` is not supported: always startpos */
++    cmp     byte ptr [rsi], 'f'     /* "fen" */
++    jne     1f
++    call    .Lnext_w
++    call    .Lpos_fen
++    jmp     2f
++1:  call    .Lpos_start
+     call    .Lnext_w
+-    and     dword ptr [rbx + G_NREP], 0
++2:  and     dword ptr [rbx + G_NREP], 0
+ .Lu_moves:
+     push    rsi
+     mov     rdi, r15
+@@ -937,6 +1044,23 @@
+     xchg    r13d, eax
+ 4:  xor     ebp, ebp
+     mov     [rbx + G_BEST], rbp     /* also clears g_stop */
++/* The clock only stops a search that has a move, and many queens can stall the first one. */
++    mov     rdi, r15
++    mov     esi, offset g_list
++    mov     ebp, esi
++    xor     edx, edx
++    call    gen_moves
++    xchg    r12, rax
++1:  cmp     rbp, r12
++    jae     2f
++    mov     rdi, rbp
++    sub     rbp, -128
++    call    attacked
++    test    eax, eax
++    jnz     1b
++    mov     eax, [rbp - 128 + CH_MOVE]
++    mov     [rbx + G_BEST], eax
++2:  xor     ebp, ebp
+     xor     r12d, r12d
+ 
+ .Lu_deepen:

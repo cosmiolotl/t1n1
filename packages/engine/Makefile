@@ -9,14 +9,14 @@ LIMIT   ?= 2953
 SRCS    := src/sys.c src/chess.c src/engine.c src/uci.c src/movegen.S
 HDRS    := src/sys.h src/chess.h src/engine.h src/eval.h src/params.h $(PARAMS)
 
-# Hot globals at a fixed address compress better.
+# Fixed address: absolute operands compress better.
 GLOBALS ?= 0x410000
 
 ifneq ($(abspath $(PARAMS)),$(abspath src/params.h))
 PARAMS_FLAG := -DT1N1_PARAMS='"$(abspath $(PARAMS))"'
 endif
 
-# The alignment flags stop GCC from padding code with NOPs.
+# -falign-*=1: no NOP padding.
 CFLAGS  := -std=c11 -Wall -Wextra -Os -flto \
            -ffreestanding -nostdlib -fno-pic -fno-pie \
            -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -28,7 +28,7 @@ CFLAGS  := -std=c11 -Wall -Wextra -Os -flto \
            -fno-jump-tables -fno-if-conversion -fno-tree-tail-merge \
            -DT1N1_GLOBALS=$(GLOBALS) $(PARAMS_FLAG)
 		   
-# Chosen by measuring the compressed ELF; keep them out of the tuner.
+# Found by trial: smallest compressed ELF.
 SIZE_FLAGS := -fira-algorithm=priority -fno-tree-sra -fno-code-hoisting \
               -fno-ipa-ra -fno-ipa-cp -fno-expensive-optimizations \
               -fno-tree-dominator-opts -fno-tree-fre -fno-tree-sink
@@ -36,7 +36,7 @@ LDFLAGS := -no-pie -static -Wl,-T,linker/payload.ld -Wl,--gc-sections \
            -Wl,--defsym=T1N1_GLOBALS=$(GLOBALS) \
            -Wl,--build-id=none -Wl,--no-warn-rwx-segments
 
-.PHONY: all raw compressed tune size test disasm clean
+.PHONY: all raw compressed tune size test test-fen disasm clean
 
 all: raw compressed
 
@@ -77,6 +77,18 @@ size: all
 
 test: all $(BUILD)/t1n1-debug $(BUILD)/t1n1-tune
 	T1N1_BUILD=$(BUILD) $(PYTHON) test/test_engine.py
+
+# position fen runs on the lichess patched copy.
+FEN_TESTS := TestUCI TestMoveGeneration TestCastling TestEnPassant TestPromotion \
+             TestChecksAndPins TestGameEnd TestSelfPlay TestSearch TestTuneBuild \
+             TestHostBuild
+FEN_BUILD := $(abspath $(BUILD))/fen
+
+test-fen:
+	$(MAKE) -C ../lichess tree
+	$(MAKE) -C ../lichess/build/engine BUILD=$(FEN_BUILD) PARAMS=$(abspath $(PARAMS)) LIMIT=99999 \
+		all $(FEN_BUILD)/t1n1-debug $(FEN_BUILD)/t1n1-tune
+	T1N1_BUILD=$(FEN_BUILD) $(PYTHON) test/test_engine.py $(FEN_TESTS)
 
 disasm: $(BUILD)/payload.elf
 	objdump -d --no-show-raw-insn -M intel $<

@@ -3,9 +3,7 @@
 
 #include "chess.h"
 
-/* `go` keywords are parsed by perfect hash: the number after `word` goes to
- * ((u32 *)&limits)[GO_SLOT(word)], so each field sits at its keyword's slot
- * and _N fields are padding. */
+/* `go` keywords are perfect-hashed: each field sits at GO_SLOT(keyword), _N = padding. */
 typedef struct {
     u32 _0, binc, _2, btime, _4, _5, depth, _7,
         _8, wtime, _10, winc, movetime, _13, nodes, movestogo;
@@ -24,8 +22,7 @@ void engine_push_rep(const Position *pos);
 
 int evaluate(const Position *pos);
 
-/* Hot globals live at the fixed address T1N1_GLOBALS so that they are
- * better compressed  */
+/* Fixed address: absolute operands compress better. */
 typedef struct {
     Position pos;
 #ifdef T1N1_TUNE
@@ -33,7 +30,7 @@ typedef struct {
     u64 maxnodes;
     int quiet;
 #else
-    u32 nodes;          /* only ever tested with `& 1023` */
+    u32 nodes;
 #endif
     u32 start;
     int hard;

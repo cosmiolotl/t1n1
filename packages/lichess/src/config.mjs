@@ -56,13 +56,17 @@ function check(schema, value, at) {
   }
 }
 
-// Secrets can come from the environment instead of the file (e.g. in a container).
-const ENV_OVERRIDES = { LICHESS_TOKEN: 'token', LICHESS_ACCOUNT: 'account', LICHESS_URL: 'url' };
+const ENV_OVERRIDES = {
+  LICHESS_TOKEN: ['lichess', 'token'],
+  LICHESS_ACCOUNT: ['lichess', 'account'],
+  LICHESS_URL: ['lichess', 'url'],
+  T1N1_ENGINE: ['engine', 'path'],
+};
 
 export function parseConfig(text, baseDir, env = {}) {
   const config = YAML.parse(text);
-  for (const [name, key] of Object.entries(ENV_OVERRIDES)) {
-    if (env[name] && config?.lichess && typeof config.lichess === 'object') config.lichess[key] = env[name];
+  for (const [name, [section, key]] of Object.entries(ENV_OVERRIDES)) {
+    if (env[name] && config?.[section] && typeof config[section] === 'object') config[section][key] = env[name];
   }
   check(SCHEMA, config, '');
   config.engine.path = path.resolve(baseDir, config.engine.path);

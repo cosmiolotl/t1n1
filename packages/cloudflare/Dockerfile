@@ -5,7 +5,7 @@ COPY packages/lichess/package.json packages/lichess/package-lock.json packages/l
 RUN npm ci --omit=dev --no-audit --no-fund --prefix packages/lichess
 
 COPY packages/lichess/src packages/lichess/src
-COPY packages/engine/build/t1n1 packages/engine/build/t1n1
+COPY packages/lichess/build/t1n1-lichess packages/lichess/build/t1n1-lichess
 COPY packages/cloudflare/container packages/cloudflare/container
 
 ENV NODE_ENV=production \

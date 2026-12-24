@@ -117,7 +117,7 @@ def cmd_packed(args):
 
     if any(not 0 <= w < 24 for _, w in models):
         sys.exit("pack.py: model weights must be 0..23")
-    # Bit 7 of the last weight marks the end of the model list.
+    # bit 7 = last model
     models_bin = bytearray(b for m in models for b in m)
     models_bin[-1] |= 0x80
     models_bin = bytes(models_bin)
@@ -137,8 +137,7 @@ def cmd_packed(args):
         "WEIGHTS": syms["__payload_start"] + offset,
     }
 
-    # Deltas help smooth weight tables and hurt sparse ones; compare complete
-    # images so the undelta loop pays for itself.
+    # Delta coding hurts sparse tables: build both images, keep the smaller.
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         candidates = []
         for encoding, payload in (("plain", data), ("delta", coded)):
@@ -151,8 +150,7 @@ def cmd_packed(args):
         image, stream, encoding, path = min(candidates, key=lambda c: len(c[0]))
         os.replace(path, args.output)
 
-    # The decoder reads up to 4 bytes past the stream and must never read
-    # memory it is overwriting.
+    # The decoder reads up to 4 bytes past the stream: keep them off its output.
     if PACKED_BASE + len(image) + 8 > syms["__payload_start"]:
         sys.exit("pack.py: packed image overlaps the payload area")
     if not image.endswith(models_bin + stream):
