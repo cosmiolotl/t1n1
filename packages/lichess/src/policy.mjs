@@ -1,4 +1,4 @@
-const T1N1_HARD_DIV = 16; // must equal TM_HARD_DIV in packages/engine/src/params.h
+const T1N1_HARD_DIV = 8; // must equal TM_HARD_DIV in packages/engine/src/params.h
 const DAY_MS = 86_400_000; // Lichess sends clocks this long for correspondence/unlimited
 const FEN = /^([1-8pnbrqkPNBRQK]+\/){7}[1-8pnbrqkPNBRQK]+ [wb] (-|[KQkq]{1,4}) (-|[a-h][36])( \d{1,3} \d{1,4})?$/;
 const KING_TAKES_ROOK = { e1h1: 'e1g1', e1a1: 'e1c1', e8h8: 'e8g8', e8a8: 'e8c8' };

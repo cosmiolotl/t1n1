@@ -908,18 +908,12 @@ main:
     mov     bpl, 9                  /* wtime; ^ 2 = winc */
 1:  mov     eax, [rsp + rbp*4]
     xor     ebp, 2
-    mov     r14d, [rsp + rbp*4]
-    shr     r14d, 1                 /* TM_INC_PCT = 50 */
+    mov     r14d, [rsp + rbp*4]     /* TM_INC_PCT = 100 */
     push    64                      /* MAXPLY */
     pop     r13
-    cdq
-    push    P_TM_HARD_DIV
-    pop     rcx
-    div     ecx
+    shr     eax, 3                  /* TM_HARD_DIV = 8 */
     mov     [rbx + G_HARD], eax
-    mov     cl, P_TM_SOFT_DIV
-    cdq
-    div     ecx
+    shr     eax, 3                  /* TM_SOFT_DIV = 8 */
     add     r14d, eax
     mov     eax, [rsp + 48]         /* movetime */
     or      eax, [rbx + G_HARD]
@@ -1047,8 +1041,8 @@ pos_hash:
     ret
 
     .section .text.search,"ax",@progbits
-    .if P_LMR_DIV != 8 || P_TM_INC_PCT != 50 || P_TM_OVERHEAD != 0
-    .error "the search has these three built in"
+    .if P_LMR_DIV != 8 || P_TM_INC_PCT != 100 || P_TM_HARD_DIV != 8 || P_TM_SOFT_DIV != 8 || P_TM_OVERHEAD != 0
+    .error "the assembly has these five built in"
     .endif
 
 /* r12 = pos until gen_moves, then alpha */

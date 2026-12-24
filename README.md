@@ -6,7 +6,7 @@ A chess engine that fits inside a single V40 QR code! Built and tested with GCC 
 
 You can play against T1N1 on lichess [here](https://lichess.org/?user=T1N1#friend).
 
-T1N1 plays at an estimated 2443 ± 23 (95% CI) elo against Stockfish benchmarked on a single AMD EPYC 9R14 thread.
+T1N1 plays at an estimated 2493 ± 22 (95% CI) elo against Stockfish benchmarked on a single AMD EPYC 9R14 thread.
 
 ## Quick Start
 
@@ -27,4 +27,4 @@ make lichess-engine   # builds packages/lichess/build/t1n1-lichess
 make lichess          # builds it and starts the bot with it
 ```
 
-This patched build is 3,138 bytes. The bot will decline start positions with more material than a normal game can reach, because they can crash the engine.
+This patched build is 3,135 bytes. The bot will decline start positions with more material than a normal game can reach, because they can crash the engine.

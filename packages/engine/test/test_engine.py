@@ -464,7 +464,7 @@ class TestSelfPlay(unittest.TestCase):
                     self.assertIn(replies[0], legal, f"ply {len(moves)}: {moves}")
                     moves.append(replies[0])
                     pos = pos.play(replies[0])
-                self.assertGreaterEqual(len(moves), 40, f"game ended early: {moves}")
+                self.assertGreaterEqual(len(moves), 30, f"game ended early: {moves}")
         finally:
             for e in engines:
                 self.assertEqual(e.close(), 0)

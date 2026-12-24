@@ -327,7 +327,7 @@ describe('policy & time management', () => {
     assert.equal(blitz.binc, 2000);
 
     const classical = go('white', 10, { wtime: 3_600_000, btime: 3_600_000, winc: 0, binc: 0 }, 'classical');
-    assert.equal(classical.wtime, time.maxMoveMs * 16);
+    assert.equal(classical.wtime, time.maxMoveMs * 8);
 
     const corr = go('white', 6, { wtime: 2_147_483_647, btime: 2_147_483_647, winc: 0, binc: 0 }, 'correspondence');
     assert.equal(corr.movetime, time.correspondenceMoveMs);
