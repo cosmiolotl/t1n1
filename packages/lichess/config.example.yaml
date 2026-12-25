@@ -33,6 +33,8 @@ time:
 chat:
   greeting: glhf! # null to stay quiet
   goodbye: gg!
+  spectatorGreeting: Hi! T1N1 is a chess engine made to fit in a QR code. Type !info to learn more. # null to stay quiet
+  spectatorGoodbye: Thanks for watching!
   info: true # reply to !info with a description of T1N1
 
 declineDraws: false

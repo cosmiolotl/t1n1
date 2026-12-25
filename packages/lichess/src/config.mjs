@@ -40,7 +40,7 @@ const SCHEMA = {
     correspondenceMoveMs: int(100, 60_000),
     fixedMoveMs: orNull(int(10, 120_000)),
   },
-  chat: { greeting: orNull(str), goodbye: orNull(str), info: bool },
+  chat: { greeting: orNull(str), goodbye: orNull(str), spectatorGreeting: orNull(str), spectatorGoodbye: orNull(str), info: bool },
   declineDraws: bool,
 };
 

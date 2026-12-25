@@ -30,7 +30,9 @@ time:
 
 chat:
   greeting: glhf!
-  goodbye: gg!
-  info: true
+  goodbye: gg! 
+  spectatorGreeting: Hi! T1N1 is an engine that fits inside a V40-L QR code (2953 bytes). You can scan its QR code in its profile or learn more with !info. # null to stay quiet
+  spectatorGoodbye: Thanks for watching!
+  info: true 
 
 declineDraws: false

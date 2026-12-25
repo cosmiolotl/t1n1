@@ -84,7 +84,7 @@ class Game {
       }
       this.speed = evt.speed;
       this.log('INFO', `playing ${this.color} vs ${this.opponent} (${evt.variant?.key}, ${evt.speed}, ${evt.rated ? 'rated' : 'casual'})`);
-      if (parseMoves(evt.state.moves).length < 2 && isActive(evt.state.status)) this.say('greeting', 'player');
+      if (parseMoves(evt.state.moves).length < 2 && isActive(evt.state.status)) this.greet('greeting', 'spectatorGreeting');
       this.onState(evt.state);
     } else if (evt.type === 'gameState') {
       this.onState(evt);
@@ -137,15 +137,22 @@ class Game {
     const text = {
       greeting: chat.greeting,
       goodbye: chat.goodbye,
+      spectatorGreeting: chat.spectatorGreeting,
+      spectatorGoodbye: chat.spectatorGoodbye,
       info:
         chat.info &&
         (this.bot.engineBytes <= QR_LIMIT
           ? `T1N1 is a x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`
-          : `T1N1 is a x86-64 UCI chess engine made to fit in a QR code (<= 2,953 bytes). This Lichess build is larger: ${bytes} bytes.`),
+          : `T1N1 is a x86-64 UCI chess engine made to fit in a QR code (<= 2,953 bytes). Your build contains a patch that adds support for the startpos UCI command and is ${bytes} bytes.`),
     }[kind];
     if (!text || this.said.has(kind)) return;
     this.said.add(kind);
     this.bot.client.chat(this.id, room, text).catch((err) => this.log('WARN', `chat failed: ${err.message}`));
+  }
+
+  greet(player, spectator) {
+    this.say(player, 'player');
+    this.say(spectator, 'spectator');
   }
 
   finish(status, winner) {
@@ -153,7 +160,7 @@ class Game {
     this.status = status ?? 'finished';
     this.winner = winner ?? null;
     this.log('INFO', `game over: ${this.status}${this.winner ? `, ${this.winner} wins` : ''}`);
-    if (status !== 'aborted' && status !== 'noStart') this.say('goodbye', 'player');
+    if (status !== 'aborted' && status !== 'noStart') this.greet('goodbye', 'spectatorGoodbye');
     this.stop();
   }
 

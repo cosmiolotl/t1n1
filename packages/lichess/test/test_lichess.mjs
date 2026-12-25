@@ -448,9 +448,9 @@ describe('LichessBot end-to-end with real t1n1 binary', () => {
       assert.match(move1, /^[a-h][1-8][a-h][1-8]$/);
 
       mock.pushGameEvent('game1234', { type: 'chatLine', room: 'player', username: 'Human1', text: '!info' });
-      await waitFor(() => mock.chats.length >= 2, { what: 'greeting + !info chat' });
-      assert.equal(mock.chats[0].text, 'glhf!');
-      assert.ok(mock.chats.some((c) => /QR code/i.test(c.text)));
+      await waitFor(() => mock.chats.length >= 3, { what: 'greetings + !info chat' });
+      assert.deepEqual(mock.chats.slice(0, 2).map((c) => [c.room, c.text]), [['player', 'glhf!'], ['spectator', bot.config.chat.spectatorGreeting]]);
+      assert.ok(mock.chats.some((c) => /x86-64/.test(c.text)));
 
       const movesAfter2 = `${move1} a7a6`;
       const state = { type: 'gameState', wtime: 179_000, btime: 179_000, winc: 2000, binc: 2000, status: 'started' };
@@ -465,7 +465,8 @@ describe('LichessBot end-to-end with real t1n1 binary', () => {
 
       mock.pushGameEvent('game1234', { ...state, moves: `${movesAfter2} ${mock.moves[1].move}`, status: 'resign', winner: 'white' });
       await waitFor(() => bot.games.size === 0, { what: 'game1234 cleanup' });
-      await waitFor(() => mock.chats.some((c) => c.text === 'gg!'), { what: 'goodbye chat' });
+      await waitFor(() => mock.chats.some((c) => c.room === 'player' && c.text === 'gg!'), { what: 'goodbye chat' });
+      await waitFor(() => mock.chats.some((c) => c.room === 'spectator' && c.text === bot.config.chat.spectatorGoodbye), { what: 'spectator goodbye chat' });
     } finally {
       await bot.stop();
       await loopPromise.catch(() => {});
@@ -476,7 +477,7 @@ describe('LichessBot end-to-end with real t1n1 binary', () => {
   test('plays fromPosition (Black to move), kills mid-search engine on abort, and reconnects dropped event stream', async () => {
     const mock = await createMockLichess();
     const bot = new LichessBot(
-      testConfig(mock.baseUrl, (c) => (c.chat = { greeting: null, goodbye: null, info: false })),
+      testConfig(mock.baseUrl, (c) => (c.chat = { greeting: null, goodbye: null, spectatorGreeting: null, spectatorGoodbye: null, info: false })),
       quiet,
     );
 
@@ -710,7 +711,7 @@ describe('custom start positions with the patched t1n1', () => {
       assert.match(mock.moves[1].move, /^f7g[67]$/, 'the only legal replies to the castling check');
 
       mock.pushGameEvent('fen_game', { type: 'chatLine', room: 'player', username: 'Human1', text: '!info' });
-      const info = await waitFor(() => mock.chats.find((c) => /QR code/.test(c.text)), { what: '!info chat' });
+      const info = await waitFor(() => mock.chats.find((c) => /x86-64/.test(c.text)), { what: '!info chat' });
       assert.match(info.text, new RegExp(`larger: ${fs.statSync(LICHESS_BIN).size.toLocaleString('en-US')} bytes`));
       assert.ok(info.text.length <= 140, 'Lichess cuts chat lines at 140 characters');
 
