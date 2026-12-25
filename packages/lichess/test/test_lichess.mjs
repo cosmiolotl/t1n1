@@ -711,9 +711,12 @@ describe('custom start positions with the patched t1n1', () => {
       assert.match(mock.moves[1].move, /^f7g[67]$/, 'the only legal replies to the castling check');
 
       mock.pushGameEvent('fen_game', { type: 'chatLine', room: 'player', username: 'Human1', text: '!info' });
-      const info = await waitFor(() => mock.chats.find((c) => /x86-64/.test(c.text)), { what: '!info chat' });
-      assert.match(info.text, new RegExp(`larger: ${fs.statSync(LICHESS_BIN).size.toLocaleString('en-US')} bytes`));
-      assert.ok(info.text.length <= 140, 'Lichess cuts chat lines at 140 characters');
+      await waitFor(() => mock.chats.some((c) => /patch/.test(c.text)), { what: '!info chat' });
+      const info = mock.chats.filter((c) => /x86-64|patch/.test(c.text)).map((c) => c.text);
+      assert.equal(info.length, 2);
+      assert.match(info[0], /QR code/);
+      assert.match(info[1], new RegExp(`is ${fs.statSync(LICHESS_BIN).size.toLocaleString('en-US')} bytes`));
+      for (const line of info) assert.ok(line.length <= 140, 'Lichess cuts chat lines at 140 characters');
 
       mock.pushGameEvent('fen_game', { ...state, moves: 'e8f7 e1h1', status: 'resign', winner: 'white' });
       await waitFor(() => bot.games.size === 0, { what: 'fen_game cleanup' });

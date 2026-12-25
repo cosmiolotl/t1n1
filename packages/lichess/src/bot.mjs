@@ -139,15 +139,24 @@ class Game {
       goodbye: chat.goodbye,
       spectatorGreeting: chat.spectatorGreeting,
       spectatorGoodbye: chat.spectatorGoodbye,
-      info:
-        chat.info &&
-        (this.bot.engineBytes <= QR_LIMIT
+      info: chat.info && [
+        this.bot.engineBytes <= QR_LIMIT
           ? `T1N1 is a x86-64 UCI chess engine (${bytes} bytes) compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).`
-          : `T1N1 is a x86-64 UCI chess engine made to fit in a QR code (<= 2,953 bytes). Your build contains a patch that adds support for the startpos UCI command and is ${bytes} bytes.`),
+          : 'T1N1 is a x86-64 UCI chess engine compressed to fit inside a single Version 40-L QR code (<= 2,953 bytes).',
+        this.bot.engineBytes > QR_LIMIT && `This build contains a patch that adds support for the position fen UCI command and is ${bytes} bytes.`,
+      ],
     }[kind];
     if (!text || this.said.has(kind)) return;
     this.said.add(kind);
-    this.bot.client.chat(this.id, room, text).catch((err) => this.log('WARN', `chat failed: ${err.message}`));
+    this.chat(room, [text].flat().filter(Boolean));
+  }
+
+  async chat(room, lines) {
+    try {
+      for (const line of lines) await this.bot.client.chat(this.id, room, line);
+    } catch (err) {
+      this.log('WARN', `chat failed: ${err.message}`);
+    }
   }
 
   greet(player, spectator) {
